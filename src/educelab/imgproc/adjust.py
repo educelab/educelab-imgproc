@@ -324,23 +324,52 @@ _LUMA_REC709 = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 _LUMA_EPS = 1e-6
 
 #: Raised-cosine basis for the tone controls, as
-#: :code:`name: (center, width_low, width_high, amplitude)`. The lobes are
-#: mirrored about 0.5 so that blacks/whites and shadows/highlights are
-#: reflections of one another, and the amplitude is how far a full-scale slider
+#: :code:`name: (center, width_low, width_high, amplitude, free_lobe)`. The
+#: lobes are mirrored about 0.5 so that blacks/whites and shadows/highlights are
+#: reflections of one another, and the amplitude is how far a slider of 1.0
 #: moves the curve at its center.
 #:
-#: Two properties are deliberate. Shadows and highlights fall to zero exactly at
-#: 0 and 1, so they never move the end points -- that is what blacks and whites
-#: are for, and it is what makes the four controls feel separable. And each
-#: amplitude is kept below :code:`min(width) / (pi / 2)`, the point at which a
-#: lobe's slope would cancel the identity, so any single control is monotone on
-#: its own before clipping.
+#: Shadows and highlights fall to zero exactly at 0 and 1, so they never move
+#: the end points -- that is what blacks and whites are for, and it is what
+#: makes the four controls feel separable.
+#:
+#: :code:`free_lobe` names the side facing the interior of the range, away from
+#: the end point the control is anchored to. Only the *falling* side of a bump
+#: can cancel the identity slope, and which side that is depends on the sign of
+#: the control, so the free lobe is the one that may be widened to buy range.
+#: See :py:func:`_tone_lobes`.
 _TONE_BASIS = {
-    "blacks": (0.00, 0.35, 0.35, 0.20),
-    "shadows": (0.25, 0.25, 0.50, 0.15),
-    "highlights": (0.75, 0.50, 0.25, 0.15),
-    "whites": (1.00, 0.35, 0.35, 0.20),
+    "blacks": (0.00, 0.35, 0.35, 0.20, "high"),
+    "shadows": (0.25, 0.25, 0.50, 0.15, "high"),
+    "highlights": (0.75, 0.50, 0.25, 0.15, "low"),
+    "whites": (1.00, 0.35, 0.35, 0.20, "low"),
 }
+
+
+def _tone_lobes(val, width_low, width_high, amplitude, free_lobe):
+    """Widen a bump's free lobe just enough to keep the control monotone at
+    :code:`val`, and return the lobe widths to use.
+
+    A raised-cosine lobe of width :code:`w` and height :code:`h` has a peak
+    slope of :code:`h * (pi / 2) / w`, so it cancels the identity once that
+    exceeds 1. Rather than cap the control there, widen the lobe to the smallest
+    width that keeps the peak slope at 1. Within the range where the control was
+    already monotone this is a no-op, so the calibration at moderate settings is
+    untouched; past it, pushing harder spreads the effect further into the
+    neighboring tones instead of flattening them.
+
+    Only the falling side can cancel the slope: for a positive control that is
+    the high lobe, for a negative one the low lobe. Widening is possible only
+    when that side is also the free one. When it is not, the control is pushing
+    tones toward the end point it is anchored to, and the flattening that
+    eventually results is the black crush or highlight blowout being asked for.
+    """
+    needed = abs(val) * amplitude * np.pi / 2.0
+    if val > 0.0 and free_lobe == "high":
+        width_high = max(width_high, needed)
+    elif val < 0.0 and free_lobe == "low":
+        width_low = max(width_low, needed)
+    return width_low, width_high
 
 
 def _tone_bump(x, center, width_low, width_high):
@@ -359,15 +388,24 @@ def tone_curve(blacks=0.0, shadows=0.0, highlights=0.0, whites=0.0, levels=4096)
     projected onto the monotone non-decreasing functions. Useful on its own for
     plotting or for feeding :py:func:`educelab.imgproc.curves`.
 
-    :param blacks: [-1, 1] Black point adjustment. Negative crushes blacks,
-           positive lifts them.
-    :param shadows: [-1, 1] Shadow adjustment.
-    :param highlights: [-1, 1] Highlight adjustment.
-    :param whites: [-1, 1] White point adjustment. Positive blows out whites,
-           negative pulls them in.
+    :param blacks: Black point adjustment. Negative crushes blacks, positive
+           lifts them.
+    :param shadows: Shadow adjustment.
+    :param highlights: Highlight adjustment.
+    :param whites: White point adjustment. Positive blows out whites, negative
+           pulls them in.
     :param levels: Number of samples used to represent the curve.
     :return: :code:`(x, y)`, each of shape :code:`(levels,)`, sampling the
              curve over the normalized intensity domain [0, 1].
+
+    The controls are nominally [-1, 1] but are not clamped, and 1.0 is a
+    calibration point rather than a limit. Pushing past it keeps working: the
+    directions that move tones away from an end point (lifting shadows,
+    recovering highlights, lifting blacks, pulling in whites) stay strictly
+    monotone at any magnitude, spreading further into the neighboring tones as
+    they go. The directions that push tones *into* an end point eventually
+    flatten against it, which is the black crush or highlight blowout being
+    asked for.
     """
     x = np.linspace(0.0, 1.0, levels, dtype=np.float64)
     y = x.copy()
@@ -379,12 +417,9 @@ def tone_curve(blacks=0.0, shadows=0.0, highlights=0.0, whites=0.0, levels=4096)
     ):
         if val == 0.0:
             continue
-        center, width_low, width_high, amplitude = _TONE_BASIS[name]
-        y += (
-            np.clip(val, -1.0, 1.0)
-            * amplitude
-            * _tone_bump(x, center, width_low, width_high)
-        )
+        center, width_low, width_high, amplitude, free = _TONE_BASIS[name]
+        width_low, width_high = _tone_lobes(val, width_low, width_high, amplitude, free)
+        y += val * amplitude * _tone_bump(x, center, width_low, width_high)
 
     # Project onto the monotone non-decreasing functions so that no combination
     # of controls can invert the tone ordering. Flat runs are exactly the
@@ -471,8 +506,9 @@ def tone(
     on the tonal region it names. Unlike :py:func:`shadows_highlights`, this is
     a global operator: the curve is monotone by construction, so no combination
     of settings can invert the tone ordering or solarize the image, and it
-    produces no halos. The controls respond linearly and symmetrically, and
-    their meaning does not depend on the input bit depth.
+    produces no halos. The controls respond linearly and symmetrically, their
+    meaning does not depend on the input bit depth, and they are not clamped to
+    [-1, 1] -- see :py:func:`tone_curve`.
 
     Blacks and whites move the clipping points. Pushed hard, they flatten the
     curve against 0 or 1, which crushes or blows the corresponding end.
@@ -485,12 +521,13 @@ def tone(
 
     :param image: Input image. uint8, uint16, float32, or float64, with 1, 2, 3,
            or 4 channels.
-    :param blacks: [-1, 1] Black point adjustment. Negative crushes blacks,
-           positive lifts them.
-    :param shadows: [-1, 1] Shadow adjustment.
-    :param highlights: [-1, 1] Highlight adjustment.
-    :param whites: [-1, 1] White point adjustment. Positive blows out whites,
-           negative pulls them in.
+    :param blacks: Black point adjustment. Negative crushes blacks, positive
+           lifts them. Nominally [-1, 1], but not clamped -- see
+           :py:func:`tone_curve` for the behavior past 1.0.
+    :param shadows: Shadow adjustment. Nominally [-1, 1], not clamped.
+    :param highlights: Highlight adjustment. Nominally [-1, 1], not clamped.
+    :param whites: White point adjustment. Positive blows out whites, negative
+           pulls them in. Nominally [-1, 1], not clamped.
     :param channels: How color input is handled. :code:`'luma'` applies the
            curve to luma and preserves hue and saturation. :code:`'rgb'` applies
            it to each channel independently, in the manner of Photoshop Levels,

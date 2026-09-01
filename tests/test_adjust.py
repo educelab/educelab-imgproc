@@ -94,6 +94,51 @@ class TestToneCurve(unittest.TestCase):
                 with self.subTest(control=name, value=val):
                     self.assertGreaterEqual(np.diff(y).min(), 0.0)
 
+    def test_calibration_unchanged_within_nominal_range(self):
+        # Adaptive lobe widening must be a no-op at or below 1.0, so that
+        # settings tuned against the nominal range keep their meaning.
+        x, _ = adjust.tone_curve(levels=8193)
+        for v in (0.25, 0.5, 0.75, 1.0):
+            _, y = adjust.tone_curve(shadows=v, levels=8193)
+            with self.subTest(shadows=v):
+                self.assertAlmostEqual(y[2048] - x[2048], 0.15 * v, places=3)
+
+    def test_controls_are_not_clamped_at_one(self):
+        # shadows pins both end points, so compare peak deviation from the
+        # identity rather than the maximum of the curve, which is always 1.
+        x, one = adjust.tone_curve(shadows=1.0)
+        _, two = adjust.tone_curve(shadows=2.0)
+        self.assertGreater(np.max(two - x) - np.max(one - x), 0.1)
+
+    def test_boost_directions_extend_past_nominal(self):
+        # Lifting shadows/blacks and recovering highlights/whites move tones
+        # away from an end point, so they stay strictly monotone at any
+        # magnitude by widening into the neighboring tones.
+        x, _ = adjust.tone_curve(levels=8193)
+        for name, sign in (
+            ("blacks", 1.0),
+            ("shadows", 1.0),
+            ("highlights", -1.0),
+            ("whites", -1.0),
+        ):
+            prev = 0.0
+            for mag in (1.0, 2.0, 3.0):
+                _, y = adjust.tone_curve(levels=8193, **{name: sign * mag})
+                effect = float(np.abs(y - x).mean())
+                with self.subTest(control=name, magnitude=mag):
+                    self.assertGreaterEqual(np.diff(y).min(), 0.0)
+                    self.assertGreater(effect, prev)
+                prev = effect
+
+    def test_extreme_combinations_stay_monotone(self):
+        for b in (-4.0, 0.0, 4.0):
+            for sh in (-4.0, 0.0, 4.0):
+                for h in (-4.0, 0.0, 4.0):
+                    for w in (-4.0, 0.0, 4.0):
+                        _, y = adjust.tone_curve(b, sh, h, w)
+                        with self.subTest(blacks=b, shadows=sh, highlights=h, whites=w):
+                            self.assertGreaterEqual(np.diff(y).min(), 0.0)
+
     def test_blacks_and_whites_move_the_clipping_points(self):
         _, crushed = adjust.tone_curve(blacks=-1.0)
         self.assertGreater((crushed == 0.0).sum(), 1)

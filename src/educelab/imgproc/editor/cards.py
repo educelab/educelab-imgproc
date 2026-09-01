@@ -402,7 +402,9 @@ class ToneCard(BaseCard):
         for label, key in self._SLIDERS:
             ctrls_layout.addWidget(QLabel(label))
             slider = LabeledDoubleSlider(Qt.Orientation.Horizontal)
-            slider.slider.setRange(-1, 1)
+            # 1.0 is the calibration point, not a limit; the controls stay
+            # well behaved past it, so leave headroom to push further.
+            slider.slider.setRange(-2, 2)
             slider.slider.setInterval(0.05)
             slider.slider.setValue(0)
             slider.doubleValueChanged.connect(lambda x: self.settingsChanged.emit())
