@@ -337,9 +337,9 @@ class HighlightsShadowsCard(BaseCard):
 
         adv_layout.addWidget(QLabel("Sigma"))
         self.sigma = LabeledDoubleSlider(Qt.Orientation.Horizontal)
-        self.sigma.slider.setRange(0.05, 5)
+        self.sigma.slider.setRange(0.05, 100)
         self.sigma.slider.setInterval(0.05)
-        self.sigma.slider.setValue(1)
+        self.sigma.slider.setValue(25)
         self.sigma.doubleValueChanged.connect(lambda x: self.settingsChanged.emit())
         adv_layout.addWidget(self.sigma)
 
@@ -377,6 +377,43 @@ class DStretchCard(BaseCard):
         return partial(imgproc.dstretch, mode=self._mode.currentData())
 
 
+class ToneCard(BaseCard):
+    """Blacks/shadows/highlights/whites tone controls, in the manner of the
+    Photoshop Camera Raw basic panel."""
+
+    _SLIDERS = [
+        ("Blacks", "blacks"),
+        ("Shadows", "shadows"),
+        ("Highlights", "highlights"),
+        ("Whites", "whites"),
+    ]
+
+    def __init__(self, parent=None):
+        super(ToneCard, self).__init__("Tone", parent)
+        self.setMinimumHeight(420)
+        self.setMaximumHeight(420)
+
+        ctrls = QGroupBox("Tone")
+        ctrls_layout = QVBoxLayout()
+        ctrls.setLayout(ctrls_layout)
+        self.layout().addWidget(ctrls)
+
+        self._sliders = {}
+        for label, key in self._SLIDERS:
+            ctrls_layout.addWidget(QLabel(label))
+            slider = LabeledDoubleSlider(Qt.Orientation.Horizontal)
+            slider.slider.setRange(-1, 1)
+            slider.slider.setInterval(0.05)
+            slider.slider.setValue(0)
+            slider.doubleValueChanged.connect(lambda x: self.settingsChanged.emit())
+            ctrls_layout.addWidget(slider)
+            self._sliders[key] = slider
+
+    @property
+    def apply_function(self):
+        return partial(imgproc.tone, **{k: s.value() for k, s in self._sliders.items()})
+
+
 _adjustments_menu = {
     "Adjust": {
         "Brightness": partial(
@@ -387,6 +424,7 @@ _adjustments_menu = {
         ),
         "Exposure": partial(DoubleSliderCard, "Exposure", imgproc.exposure, -5, 5, 0.1),
         "Highlights/Shadows": HighlightsShadowsCard,
+        "Tone": ToneCard,
         "Shadows": partial(DoubleSliderCard, "Shadows", imgproc.shadows, -100, 100, 1),
     },
     "Correction": {},

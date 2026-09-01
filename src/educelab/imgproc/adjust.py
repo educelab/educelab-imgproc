@@ -4,6 +4,7 @@ from skimage.filters import gaussian
 from skimage.restoration import denoise_bilateral
 
 from educelab.imgproc.conversion import as_dtype
+from educelab.imgproc.properties import dynamic_range
 
 
 def brightness(image, val):
@@ -85,21 +86,37 @@ def shadows_highlights(
     shadows_correct=1.0,
     highlights_correct=0.5,
     bilateral_radius: int | None = None,
-    sigma: float = 1,
+    sigma: float = 25,
 ):
     """Image shadows and highlights correct. Ported from
     `darktable <https://docs.darktable.org/usermanual/3.8/en/module-reference/processing-modules/shadows-and-highlights/>`_.
 
     :param img: Input image
-    :param shadows_gain: [-1, 1] Shadow adjustment.
-    :param highlights_gain: [-1, 1] Highlight adjustment.
+    :param shadows_gain: [-1, 1] Shadow adjustment. Note that the strength is
+           quadratic in this value and the number of overlay passes is
+           discrete, so the response is uneven across the range and the curve
+           can invert near the extremes. See :py:func:`tone` for a monotone
+           control with a linear response.
+    :param highlights_gain: [-1, 1] Highlight adjustment. Quadratic, as
+           :code:`shadows_gain`.
+
+    .. note::
+       The response is not symmetric about zero: the overlay blend at the heart
+       of this operator can brighten a shadow by up to 2x but can only darken it
+       toward 0, so a positive gain moves considerably more than the equivalent
+       negative one. This is inherent to the algorithm, not a tuning choice.
+       :py:func:`tone` is symmetric by construction.
     :param blur_method: 'bilateral' or 'gaussian'.
     :param whitepoint: [-1, 1] White point adjustment.
     :param compress: [0, 1] Controls effect on midtones. High values limit the
            effect to only the darkest and brightest values.
     :param shadows_correct: [0, 1] Controls saturation effect on adjusted shadows.
     :param highlights_correct: [0, 1] Controls saturation effect on adjusted highlights.
-    :param sigma: (0, inf) Std. dev. for Gaussian blur filter.
+    :param sigma: (0, inf) Std. dev. for Gaussian blur filter. This is a
+           *local* operator and the blur is what makes it local: small values
+           make the blurred image approach the input, degenerating the effect
+           into a global curve. Values on the order of tens of pixels are
+           where it behaves as intended.
     :param bilateral_radius: [5, inf) Radius of Bilateral filter kernel.
     """
     # This function is a port of the shadows/highlights function from darktable:
@@ -144,7 +161,7 @@ def shadows_highlights(
             img_in, win_size=win_size, sigma_spatial=1, channel_axis=-1
         )
     elif blur_method == "gaussian":
-        img_out = gaussian(img_in, sigma=sigma)
+        img_out = gaussian(img_in, sigma=sigma, channel_axis=-1)
     else:
         raise ValueError(f"unsupported blur method: {blur_method}")
 
@@ -157,8 +174,13 @@ def shadows_highlights(
     highlights_gain = 2.0 * highlights_gain
     whitepoint = max(1.0 - whitepoint / 10.0, 0.01)
     compress = np.clip(compress, 0, 0.99)
-    shadows_correct = shadows_correct - 0.5 * np.sign(shadows_gain) + 0.5
-    highlights_correct = highlights_correct - 0.5 * np.sign(-highlights_gain) + 0.5
+    # NB: the parenthesization matters. darktable computes
+    # (ccorrect - 0.5) * sign(gain) + 0.5, which keeps the result in [0, 1] for
+    # either sign of the gain. Dropping the parentheses maps a negative gain to
+    # [1, 2], pushing the chroma blend out of range. This affects chroma only;
+    # the luma response is untouched by these parameters.
+    shadows_correct = (shadows_correct - 0.5) * np.sign(shadows_gain) + 0.5
+    highlights_correct = (highlights_correct - 0.5) * np.sign(-highlights_gain) + 0.5
     low_approx = 0.000001
 
     # useful constants
@@ -291,4 +313,225 @@ def shadows_highlights(
 
     # convert to output dtype
     output = as_dtype(output, dtype=out_dtype)
+    return output
+
+
+#: Rec. 709 luma coefficients, used to derive the tone channel for color input.
+_LUMA_REC709 = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+#: Below this luma the ratio :code:`out / in` is undefined and the tone
+#: adjustment is applied as a neutral offset instead.
+_LUMA_EPS = 1e-6
+
+#: Raised-cosine basis for the tone controls, as
+#: :code:`name: (center, width_low, width_high, amplitude)`. The lobes are
+#: mirrored about 0.5 so that blacks/whites and shadows/highlights are
+#: reflections of one another, and the amplitude is how far a full-scale slider
+#: moves the curve at its center.
+#:
+#: Two properties are deliberate. Shadows and highlights fall to zero exactly at
+#: 0 and 1, so they never move the end points -- that is what blacks and whites
+#: are for, and it is what makes the four controls feel separable. And each
+#: amplitude is kept below :code:`min(width) / (pi / 2)`, the point at which a
+#: lobe's slope would cancel the identity, so any single control is monotone on
+#: its own before clipping.
+_TONE_BASIS = {
+    "blacks": (0.00, 0.35, 0.35, 0.20),
+    "shadows": (0.25, 0.25, 0.50, 0.15),
+    "highlights": (0.75, 0.50, 0.25, 0.15),
+    "whites": (1.00, 0.35, 0.35, 0.20),
+}
+
+
+def _tone_bump(x, center, width_low, width_high):
+    """Raised-cosine bump. Peaks at 1 at :code:`center` and falls to 0 at
+    :code:`center - width_low` and :code:`center + width_high`, with a
+    continuous first derivative at both joins."""
+    width = np.where(x < center, width_low, width_high)
+    u = np.clip((x - center) / width, -1.0, 1.0)
+    return 0.5 * (1.0 + np.cos(np.pi * u))
+
+
+def tone_curve(blacks=0.0, shadows=0.0, highlights=0.0, whites=0.0, levels=4096):
+    """Build the intensity transfer function applied by :py:func:`tone`.
+
+    The curve is the identity plus one raised-cosine bump per control, then
+    projected onto the monotone non-decreasing functions. Useful on its own for
+    plotting or for feeding :py:func:`educelab.imgproc.curves`.
+
+    :param blacks: [-1, 1] Black point adjustment. Negative crushes blacks,
+           positive lifts them.
+    :param shadows: [-1, 1] Shadow adjustment.
+    :param highlights: [-1, 1] Highlight adjustment.
+    :param whites: [-1, 1] White point adjustment. Positive blows out whites,
+           negative pulls them in.
+    :param levels: Number of samples used to represent the curve.
+    :return: :code:`(x, y)`, each of shape :code:`(levels,)`, sampling the
+             curve over the normalized intensity domain [0, 1].
+    """
+    x = np.linspace(0.0, 1.0, levels, dtype=np.float64)
+    y = x.copy()
+    for name, val in (
+        ("blacks", blacks),
+        ("shadows", shadows),
+        ("highlights", highlights),
+        ("whites", whites),
+    ):
+        if val == 0.0:
+            continue
+        center, width_low, width_high, amplitude = _TONE_BASIS[name]
+        y += (
+            np.clip(val, -1.0, 1.0)
+            * amplitude
+            * _tone_bump(x, center, width_low, width_high)
+        )
+
+    # Project onto the monotone non-decreasing functions so that no combination
+    # of controls can invert the tone ordering. Flat runs are exactly the
+    # clipped regions produced by strong blacks/whites settings. Unlike
+    # re-integrating a clamped derivative, a running maximum leaves the curve
+    # untouched wherever it was already monotone.
+    np.maximum.accumulate(y, out=y)
+    np.clip(y, 0.0, 1.0, out=y)
+    return x, y
+
+
+def _eval_tone_curve(values, curve_x, curve_y):
+    """Evaluate a tone curve for normalized float values. Values outside
+    [0, 1] are carried through by the curve's endpoint offset rather than
+    clipped, so float images keep their headroom."""
+    inside = np.clip(values, 0.0, 1.0)
+    return np.interp(inside, curve_x, curve_y) + (values - inside)
+
+
+def _tone_lut(dtype, curve_x, curve_y):
+    """Sample a tone curve at every level an integer dtype can represent."""
+    hi = float(dynamic_range(dtype)[1])
+    levels = np.arange(hi + 1.0, dtype=np.float64) / hi
+    lut = np.rint(np.interp(levels, curve_x, curve_y) * hi)
+    return lut.astype(dtype)
+
+
+def _to_unit(image):
+    """Normalize an image to float32 over a [0, 1] reference range. Unlike
+    :py:func:`educelab.imgproc.as_dtype`, float input is not clipped."""
+    hi = float(dynamic_range(image)[1])
+    work = image.astype(np.float64 if image.dtype == np.float64 else np.float32)
+    if hi != 1.0:
+        work /= hi
+    return work
+
+
+def _from_unit(work, dtype):
+    """Convert a [0, 1]-referred float image back to :code:`dtype`."""
+    hi = float(dynamic_range(dtype)[1])
+    if hi == 1.0:
+        return work.astype(dtype, copy=False)
+    return np.rint(np.clip(work, 0.0, 1.0) * hi).astype(dtype)
+
+
+def _tone_levels(values, dtype, curve_x, curve_y):
+    """Apply a tone curve to every channel independently."""
+    if dtype in (np.uint8, np.uint16):
+        return _tone_lut(dtype, curve_x, curve_y)[values]
+    return _eval_tone_curve(values, curve_x, curve_y).astype(dtype)
+
+
+def _tone_luma(rgb, dtype, curve_x, curve_y):
+    """Apply a tone curve to the luma of an RGB image, scaling the triplet by
+    the resulting ratio so that hue and saturation are preserved."""
+    work = _to_unit(rgb)
+    luma = work @ _LUMA_REC709
+    mapped = _eval_tone_curve(luma, curve_x, curve_y)
+
+    # Where luma is ~0 the ratio is undefined and the pixel carries no hue, so
+    # apply the adjustment as a neutral offset instead.
+    scalable = np.abs(luma) > _LUMA_EPS
+    scale = np.where(scalable, mapped / np.where(scalable, luma, 1.0), 1.0)
+    offset = np.where(scalable, 0.0, mapped)
+    out = work * scale[..., None].astype(work.dtype) + offset[..., None].astype(
+        work.dtype
+    )
+    return _from_unit(out, dtype)
+
+
+def tone(
+    image,
+    blacks=0.0,
+    shadows=0.0,
+    highlights=0.0,
+    whites=0.0,
+    channels="luma",
+    levels=4096,
+):
+    """Blacks/shadows/highlights/whites tone adjustment, in the manner of the
+    Photoshop Camera Raw basic panel.
+
+    Each control adds a smooth bump to the intensity transfer function, centered
+    on the tonal region it names. Unlike :py:func:`shadows_highlights`, this is
+    a global operator: the curve is monotone by construction, so no combination
+    of settings can invert the tone ordering or solarize the image, and it
+    produces no halos. The controls respond linearly and symmetrically, and
+    their meaning does not depend on the input bit depth.
+
+    Blacks and whites move the clipping points. Pushed hard, they flatten the
+    curve against 0 or 1, which crushes or blows the corresponding end.
+
+    Color input is handled by applying the curve to Rec. 709 luma and scaling
+    each pixel's triplet by the resulting ratio, which preserves hue and
+    saturation. No color space conversion is performed and no transfer function
+    is assumed, so linear-light data is adjusted in linear light. Grayscale
+    input is adjusted directly. An alpha channel is passed through untouched.
+
+    :param image: Input image. uint8, uint16, float32, or float64, with 1, 2, 3,
+           or 4 channels.
+    :param blacks: [-1, 1] Black point adjustment. Negative crushes blacks,
+           positive lifts them.
+    :param shadows: [-1, 1] Shadow adjustment.
+    :param highlights: [-1, 1] Highlight adjustment.
+    :param whites: [-1, 1] White point adjustment. Positive blows out whites,
+           negative pulls them in.
+    :param channels: How color input is handled. :code:`'luma'` applies the
+           curve to luma and preserves hue and saturation. :code:`'rgb'` applies
+           it to each channel independently, in the manner of Photoshop Levels,
+           which increases saturation as contrast increases and can shift hue.
+           Ignored for grayscale input.
+    :param levels: Number of samples used to represent the curve. Integer input
+           is mapped through an exact lookup table regardless of this value.
+    :return: Tone-adjusted image, in the input dtype.
+    """
+    if channels not in ("luma", "rgb"):
+        raise ValueError(f"unsupported channels mode: {channels}")
+
+    if blacks == 0.0 and shadows == 0.0 and highlights == 0.0 and whites == 0.0:
+        return image
+
+    image = np.asarray(image)
+    dtype = image.dtype
+    if dtype not in (np.uint8, np.uint16, np.float32, np.float64):
+        raise ValueError(f"unsupported dtype: {dtype}")
+
+    in_2d = image.ndim == 2
+    cns = 1 if in_2d else image.shape[-1]
+
+    # split off alpha
+    alpha = None
+    if in_2d or cns in (1, 3):
+        img_in = image
+    elif cns == 2:
+        img_in, alpha = image[..., 0:1], image[..., 1:2]
+    elif cns == 4:
+        img_in, alpha = image[..., :3], image[..., 3:4]
+    else:
+        raise ValueError(f"unsupported number of channels: {cns}")
+
+    curve_x, curve_y = tone_curve(blacks, shadows, highlights, whites, levels)
+
+    if channels == "luma" and img_in.ndim == 3 and img_in.shape[-1] == 3:
+        output = _tone_luma(img_in, dtype, curve_x, curve_y)
+    else:
+        output = _tone_levels(img_in, dtype, curve_x, curve_y)
+
+    if alpha is not None:
+        output = np.concatenate([output, alpha], axis=-1)
     return output

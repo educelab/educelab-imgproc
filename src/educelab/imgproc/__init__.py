@@ -7,6 +7,8 @@ from .adjust import (
     exposure,
     shadows,
     shadows_highlights,
+    tone,
+    tone_curve,
 )
 from .conversion import as_dtype, uint_to_dtype
 from .correction import flatfield_correction, gamma_correction, normalize
@@ -42,6 +44,8 @@ __all__ = [
     "stretch",
     "stretch_binned_percentile",
     "stretch_percentile",
+    "tone",
+    "tone_curve",
     "uint_to_dtype",
 ]
 
