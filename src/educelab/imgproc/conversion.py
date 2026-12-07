@@ -24,6 +24,9 @@ def as_dtype(image, dtype) -> np.ndarray:
         image = np.clip(image, a_min=0.0, a_max=1.0)
 
     image = out_min + (image - in_min) * (out_max - out_min) / (in_max - in_min)
+    # A bare astype truncates toward zero, biasing narrowed values low
+    if np.issubdtype(dtype, np.integer):
+        image = np.clip(np.rint(image), out_min, out_max)
     return image.astype(dtype)
 
 
