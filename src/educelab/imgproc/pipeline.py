@@ -10,7 +10,7 @@ from numpy.typing import ArrayLike
 
 from .adjust import brightness_contrast, exposure, shadows, shadows_highlights
 from .correction import gamma_correction, normalize
-from .enhance import clahe, clip, curves, stretch, stretch_percentile
+from .enhance import clahe, clip, curves, dstretch, stretch, stretch_percentile
 from .filters import sharpen
 
 CommandStrList = list[str]
@@ -23,6 +23,7 @@ _fn_map = {
     "clahe": clahe,
     "clip": clip,
     "curves": curves,
+    "dstretch": dstretch,
     "exposure": exposure,
     "gamma": gamma_correction,
     "normalize": normalize,
@@ -44,6 +45,8 @@ def commands_description() -> str:
     \t\t\tClip values to range
     -curves{=X0,Y0:X1,Y1:...:Xn,Yn}
     \t\t\tCurves enhancement. Provide a series of semicolon separated XY pairs.
+    -dstretch{=MODE}
+    \t\t\tDecorrelation stretch. MODE is correlation (default) or covariance.
     -exposure{=VAL}
     \t\t\tAdjust image exposure
     -gamma{=GAMMA{,GAIN}}
@@ -99,6 +102,12 @@ class Parsers:
         node_list = [[float(n[0]), float(n[1])] for n in node_list]
 
         return {"x": node_list}
+
+    @staticmethod
+    def dstretch(sep, val):
+        defaults = {"mode": "correlation"}
+        parsed = parse_parameter_list(val, ["mode"], [str])
+        return defaults | parsed
 
     @staticmethod
     def exposure(sep, val):

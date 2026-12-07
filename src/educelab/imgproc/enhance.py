@@ -3,7 +3,8 @@ from collections.abc import Sequence
 import numpy as np
 from scipy.interpolate import CubicSpline
 from skimage import exposure
-from skimage.color import lab2rgb
+
+from educelab.imgproc.conversion import as_dtype
 
 List2F = Sequence[float, float, ...]
 
@@ -112,52 +113,67 @@ def stretch_binned_percentile(
     return exposure.rescale_intensity(image, in_range=(c, d), **kwargs)
 
 
-def dstretch(image, m_tgt=None, sigma_tgt=None):
-    """https://www.mathworks.com/help/images/ref/decorrstretch.html"""
-    # flatten, treat last dimension as channels
-    a = image.reshape((-1, image.shape[-1]))
+def dstretch(
+    image,
+    mode: str = "correlation",
+    target_mean: float | Sequence[float] | None = None,
+    target_sigma: float | Sequence[float] | None = None,
+) -> np.ndarray:
+    """Decorrelation stretch.
 
-    # sample mean
-    m = a.mean(axis=0)
-    if m_tgt is None:
-        m_tgt = m
+    Removes the correlation between channels, then gives each channel the
+    target mean and standard deviation. This exaggerates subtle color
+    differences while keeping hues close to the original. Follows MATLAB's
+    `decorrstretch <https://www.mathworks.com/help/images/ref/decorrstretch.html>`_.
 
-    # covariance
-    cov = np.cov(a.T)
+    The result is not clipped and often falls outside [0, 1]. Follow it with
+    :py:func:`clip` or a contrast stretch such as :py:func:`stretch_percentile`.
 
-    # sample sigma
-    sigma = np.diag(np.sqrt(np.diag(cov)))
-    if sigma_tgt is None:
-        sigma_tgt = sigma
+    :param image: Image with channels on the last axis (at least two).
+        Integer images are converted to float first.
+    :param mode: ``"correlation"`` (default) standardizes the channels before
+        decorrelating, so channels with large variance don't dominate.
+        ``"covariance"`` decorrelates the raw channels.
+    :param target_mean: Output mean, per channel or one value for all.
+        Defaults to the input's channel means.
+    :param target_sigma: Output standard deviation, per channel or one value
+        for all. Defaults to the input's channel standard deviations.
+    :return: Float image with the same shape as the input.
+    """
+    if mode not in ("correlation", "covariance"):
+        raise ValueError(f"Unsupported dstretch mode: {mode}")
+    if image.ndim < 3 or image.shape[-1] < 2:
+        raise ValueError("dstretch requires an image with at least two channels")
 
-    # TODO: Compute corr
+    if np.issubdtype(image.dtype, np.floating):
+        out_dtype = image.dtype
+    else:
+        image = as_dtype(image, np.float64)
+        out_dtype = np.float64
 
-    # eigen decomp
-    _lambda, v = np.linalg.eig(cov)
-    _lambda = np.diag(_lambda)
+    channels = image.shape[-1]
+    a = image.reshape(-1, channels).astype(np.float64)
+    mean = a.mean(axis=0)
+    cov = np.cov(a, rowvar=False)
+    sigma = np.sqrt(np.diag(cov))
+    if np.any(sigma == 0):
+        raise ValueError("dstretch requires every channel to vary")
 
-    # stretch
-    s = np.diag(1 / np.sqrt(np.diag(_lambda)))
+    mat = cov / np.outer(sigma, sigma) if mode == "correlation" else cov
 
-    # compute transform
-    # TODO: corr: t = sigma_tgt * v * s * v.T * inv(sigma)
-    t = v.T * s * v * sigma_tgt
+    # Symmetric whitening along the principal axes; a floor on the
+    # eigenvalues keeps perfectly correlated channels finite.
+    eigval, eigvec = np.linalg.eigh(mat)
+    eigval = np.maximum(eigval, np.finfo(np.float64).eps * eigval.max())
+    t = eigvec @ np.diag(1 / np.sqrt(eigval)) @ eigvec.T
+    if mode == "correlation":
+        t = t / sigma
 
-    b = m_tgt + np.matmul(a - m, t)
+    tgt_mean = mean if target_mean is None else target_mean
+    tgt_sigma = sigma if target_sigma is None else target_sigma
+    tgt_mean = np.broadcast_to(np.asarray(tgt_mean, dtype=np.float64), (channels,))
+    tgt_sigma = np.broadcast_to(np.asarray(tgt_sigma, dtype=np.float64), (channels,))
+    t = tgt_sigma[:, None] * t
 
-    return b.reshape(image.shape)
-
-
-def main():
-    import imageio.v3 as iio
-
-    from educelab.imgproc.conversion import as_dtype
-
-    img = as_dtype(lab2rgb(iio.imread("PHerc0758Cr01_PSC.tif")), np.float32)
-    res = dstretch(img)
-    res = stretch_percentile(res, 0.0, 100.0, out_range=(0, 255)).astype(np.uint8)
-    iio.imwrite("dstretch.tif", res)
-
-
-if __name__ == "__main__":
-    main()
+    b = tgt_mean + (a - mean) @ t.T
+    return b.reshape(image.shape).astype(out_dtype)
