@@ -1,7 +1,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from .adjust import (
-    auto_tone_range,
+    auto_tone_points,
     brightness,
     brightness_contrast,
     contrast,
@@ -22,12 +22,12 @@ from .enhance import (
     stretch_binned_percentile,
     stretch_percentile,
 )
-from .filters import sharpen
+from .filters import guided_filter, sharpen
 from .properties import dynamic_range
 
 __all__ = [
     "as_dtype",
-    "auto_tone_range",
+    "auto_tone_points",
     "brightness",
     "brightness_contrast",
     "clahe",
@@ -39,6 +39,7 @@ __all__ = [
     "exposure",
     "flatfield_correction",
     "gamma_correction",
+    "guided_filter",
     "normalize",
     "shadows",
     "shadows_highlights",

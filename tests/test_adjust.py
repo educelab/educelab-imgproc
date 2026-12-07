@@ -1,226 +1,284 @@
 import unittest
 
 import numpy as np
+import pytest
 
-from educelab.imgproc import adjust
+from educelab.imgproc import adjust, auto_tone_points, tone, tone_curve
+from educelab.imgproc.pipeline import parse_and_build
 
-RAMP_W = 2048
-_TONE_CONTROLS = ("blacks", "shadows", "highlights", "whites")
+CONTROLS = ("blacks", "shadows", "highlights", "whites")
+FULL = (0.0, 0.5, 1.0)
 
 
-def ramp(dtype=np.float32):
-    x = np.linspace(0.0, 1.0, RAMP_W)
+def ramp(width=2048, dtype=np.float32):
+    x = np.linspace(0.0, 1.0, width)
     if dtype in (np.uint8, np.uint16):
-        hi = 255 if dtype == np.uint8 else 65535
+        hi = np.iinfo(dtype).max
         return np.rint(x * hi).astype(dtype)[None, :].repeat(4, 0)
     return x.astype(dtype)[None, :].repeat(4, 0)
 
 
-def transfer(dtype=np.float32, **kwargs):
-    """Apply tone() to a ramp and return the transfer curve in [0, 1]."""
-    img = ramp(dtype)
-    out = adjust.tone(img, **kwargs)[0].astype(np.float64)
-    hi = {np.uint8: 255.0, np.uint16: 65535.0}.get(dtype, 1.0)
-    return out / hi
+def curve_at(x, **kwargs):
+    cx, cy = tone_curve(**kwargs)
+    return np.interp(x, cx, cy)
 
 
-class TestToneCurve(unittest.TestCase):
-    def test_identity_when_all_zero(self):
-        x, y = adjust.tone_curve()
-        np.testing.assert_allclose(x, y)
-
-    def test_monotone_under_every_extreme(self):
-        # The combination that most strongly opposes itself: crushing blacks
-        # while lifting shadows, and blowing whites while pulling highlights.
-        for b in (-1.0, 0.0, 1.0):
-            for s in (-1.0, 0.0, 1.0):
-                for h in (-1.0, 0.0, 1.0):
-                    for w in (-1.0, 0.0, 1.0):
-                        _, y = adjust.tone_curve(b, s, h, w)
-                        with self.subTest(blacks=b, shadows=s, highlights=h, whites=w):
-                            self.assertGreaterEqual(np.diff(y).min(), 0.0)
-
-    def test_curve_stays_in_range(self):
-        _, y = adjust.tone_curve(1.0, 1.0, 1.0, 1.0)
-        self.assertGreaterEqual(y.min(), 0.0)
-        self.assertLessEqual(y.max(), 1.0)
-
-    def test_controls_are_symmetric_about_zero(self):
-        x, up = adjust.tone_curve(shadows=0.6)
-        _, down = adjust.tone_curve(shadows=-0.6)
-        np.testing.assert_allclose(up - x, x - down, atol=1e-12)
-
-    def test_response_is_linear_in_the_slider(self):
-        x, _ = adjust.tone_curve()
-        strength = []
-        for v in np.arange(0.1, 1.01, 0.1):
-            _, y = adjust.tone_curve(shadows=float(v))
-            strength.append(np.abs(y - x).mean())
-        steps = np.diff(strength)
-        # every increment of the slider does roughly the same amount of work
-        self.assertLess(steps.max() / steps.min(), 1.05)
-
-    def test_controls_target_their_own_tonal_region(self):
-        # Blacks/whites clip against the [0, 1] limits at their anchor, so the
-        # peak deviation sits just inside the end rather than exactly on it.
-        x, _ = adjust.tone_curve()
-        bands = {
-            "blacks": (0.0, 0.35),
-            "shadows": (0.10, 0.45),
-            "highlights": (0.55, 0.90),
-            "whites": (0.65, 1.0),
-        }
-        for name, (lo, hi) in bands.items():
-            _, y = adjust.tone_curve(**{name: 0.5})
-            with self.subTest(control=name):
-                self.assertTrue(lo <= x[np.argmax(np.abs(y - x))] <= hi)
-
-    def test_shadows_and_highlights_do_not_move_the_end_points(self):
-        # The Photoshop semantic: only blacks and whites move the clipping
-        # points. This is what makes the four controls feel separable.
-        for name in ("shadows", "highlights"):
-            for val in (-1.0, 1.0):
-                _, y = adjust.tone_curve(**{name: val})
-                with self.subTest(control=name, value=val):
-                    self.assertAlmostEqual(y[0], 0.0, places=6)
-                    self.assertAlmostEqual(y[-1], 1.0, places=6)
-
-    def test_single_control_is_monotone_before_clipping(self):
-        # Each amplitude is bounded so that one control alone never needs the
-        # monotone projection to rescue it.
-        for name in _TONE_CONTROLS:
-            for val in (-1.0, 1.0):
-                _, y = adjust.tone_curve(**{name: val})
-                with self.subTest(control=name, value=val):
-                    self.assertGreaterEqual(np.diff(y).min(), 0.0)
-
-    def test_calibration_unchanged_within_nominal_range(self):
-        # Adaptive lobe widening must be a no-op at or below 1.0, so that
-        # settings tuned against the nominal range keep their meaning.
-        x, _ = adjust.tone_curve(levels=8193)
-        for v in (0.25, 0.5, 0.75, 1.0):
-            _, y = adjust.tone_curve(shadows=v, levels=8193)
-            with self.subTest(shadows=v):
-                self.assertAlmostEqual(y[2048] - x[2048], 0.15 * v, places=3)
-
-    def test_controls_are_not_clamped_at_one(self):
-        # shadows pins both end points, so compare peak deviation from the
-        # identity rather than the maximum of the curve, which is always 1.
-        x, one = adjust.tone_curve(shadows=1.0)
-        _, two = adjust.tone_curve(shadows=2.0)
-        self.assertGreater(np.max(two - x) - np.max(one - x), 0.1)
-
-    def test_boost_directions_extend_past_nominal(self):
-        # Lifting shadows/blacks and recovering highlights/whites move tones
-        # away from an end point, so they stay strictly monotone at any
-        # magnitude by widening into the neighboring tones.
-        x, _ = adjust.tone_curve(levels=8193)
-        for name, sign in (
-            ("blacks", 1.0),
-            ("shadows", 1.0),
-            ("highlights", -1.0),
-            ("whites", -1.0),
-        ):
-            prev = 0.0
-            for mag in (1.0, 2.0, 3.0):
-                _, y = adjust.tone_curve(levels=8193, **{name: sign * mag})
-                effect = float(np.abs(y - x).mean())
-                with self.subTest(control=name, magnitude=mag):
-                    self.assertGreaterEqual(np.diff(y).min(), 0.0)
-                    self.assertGreater(effect, prev)
-                prev = effect
-
-    def test_extreme_combinations_stay_monotone(self):
-        for b in (-4.0, 0.0, 4.0):
-            for sh in (-4.0, 0.0, 4.0):
-                for h in (-4.0, 0.0, 4.0):
-                    for w in (-4.0, 0.0, 4.0):
-                        _, y = adjust.tone_curve(b, sh, h, w)
-                        with self.subTest(blacks=b, shadows=sh, highlights=h, whites=w):
-                            self.assertGreaterEqual(np.diff(y).min(), 0.0)
-
-    def test_blacks_and_whites_move_the_clipping_points(self):
-        _, crushed = adjust.tone_curve(blacks=-1.0)
-        self.assertGreater((crushed == 0.0).sum(), 1)
-        _, blown = adjust.tone_curve(whites=1.0)
-        self.assertGreater((blown == 1.0).sum(), 1)
+# --- tone curve ------------------------------------------------------------
 
 
-class TestTone(unittest.TestCase):
-    def test_noop_returns_input(self):
-        img = ramp(np.uint16)
-        self.assertIs(adjust.tone(img), img)
+@pytest.mark.parametrize("name", CONTROLS)
+@pytest.mark.parametrize("val", [-2.0, -1.0, -0.5, 0.5, 1.0, 2.0])
+def test_curve_is_monotone_and_in_range(name, val):
+    _, y = tone_curve(**{name: val})
+    assert np.all(np.diff(y) >= 0)
+    assert y.min() >= 0 and y.max() <= 1
 
-    def test_transfer_is_monotone(self):
-        for kwargs in (
-            {"shadows": 1.0},
-            {"highlights": -1.0},
-            {"blacks": -1.0, "shadows": 1.0},
-            {"blacks": 1.0, "shadows": -1.0, "highlights": 1.0, "whites": -1.0},
-        ):
-            with self.subTest(**kwargs):
-                self.assertGreaterEqual(np.diff(transfer(**kwargs)).min(), 0.0)
 
-    def test_bit_depth_independent(self):
-        f32 = transfer(np.float32, shadows=0.6, blacks=-0.3)
-        u16 = transfer(np.uint16, shadows=0.6, blacks=-0.3)
-        u8 = transfer(np.uint8, shadows=0.6, blacks=-0.3)
-        np.testing.assert_allclose(f32, u16, atol=1e-4)
-        np.testing.assert_allclose(f32, u8, atol=2.0 / 255.0)
+@pytest.mark.parametrize("name", CONTROLS)
+@pytest.mark.parametrize("val", [-10.0, 10.0])
+def test_far_past_nominal_stays_finite(name, val):
+    img = np.random.default_rng(5).random((64, 64, 3)).astype(np.float32)
+    for local in (True, False):
+        out = tone(img, **{name: val}, local=local)
+        assert np.isfinite(out).all()
 
-    def test_float_headroom_is_preserved(self):
-        img = np.array([[-0.2, 0.0, 0.5, 1.0, 1.8]], dtype=np.float32)
-        out = adjust.tone(img, shadows=0.5)
-        self.assertAlmostEqual(float(out[0, 0]), -0.2, places=5)
-        self.assertAlmostEqual(float(out[0, 4]), 1.8, places=5)
 
-    def test_dtype_and_shape_round_trip(self):
-        for dtype in (np.uint8, np.uint16, np.float32, np.float64):
-            for shape in ((8, 8), (8, 8, 1), (8, 8, 2), (8, 8, 3), (8, 8, 4)):
-                img = np.zeros(shape, dtype=dtype)
-                out = adjust.tone(img, shadows=0.5)
-                with self.subTest(dtype=dtype, shape=shape):
-                    self.assertEqual(out.dtype, dtype)
-                    self.assertEqual(out.shape, shape)
+def test_combined_extremes_stay_monotone():
+    for signs in np.ndindex(3, 3, 3, 3):
+        kwargs = {c: 2.0 * (s - 1) for c, s in zip(CONTROLS, signs, strict=True)}
+        _, y = tone_curve(**kwargs, tone_points=(0.1, 0.3, 0.9))
+        assert np.all(np.diff(y) >= 0), kwargs
 
-    def test_alpha_is_untouched(self):
-        img = np.zeros((8, 8, 4), dtype=np.uint8)
-        img[..., 3] = 137
-        out = adjust.tone(img, shadows=0.8, blacks=0.5)
-        np.testing.assert_array_equal(out[..., 3], img[..., 3])
 
-    def test_luma_mode_preserves_hue(self):
-        img = np.zeros((4, 4, 3), dtype=np.float32)
-        img[...] = (0.30, 0.12, 0.06)
-        out = adjust.tone(img, shadows=0.8)
-        self.assertGreater(out[0, 0, 0], img[0, 0, 0])  # actually lifted
+@pytest.mark.parametrize(
+    "kwargs, x, expected",
+    [
+        # Camera Raw 19.0 at 100, measured on a full-range ramp
+        ({"shadows": 1.0}, 0.1, 0.256),
+        ({"shadows": -1.0}, 0.3, -0.133),
+        ({"highlights": 1.0}, 0.7, 0.167),
+        ({"highlights": -1.0}, 0.8, -0.236),
+        ({"blacks": 1.0}, 0.3, 0.084),
+        ({"whites": -1.0}, 0.9, -0.103),
+    ],
+)
+def test_matches_camera_raw_at_100(kwargs, x, expected):
+    assert curve_at(x, **kwargs) - x == pytest.approx(expected, abs=1e-3)
+
+
+def test_half_setting_uses_the_half_measurement():
+    assert curve_at(0.1, shadows=0.5) - 0.1 == pytest.approx(0.099, abs=1e-3)
+
+
+def test_controls_continue_past_one():
+    lift = [curve_at(0.1, shadows=v) - 0.1 for v in (0.5, 1.0, 1.5)]
+    assert lift[2] - lift[1] == pytest.approx(lift[1] - lift[0], abs=1e-3)
+
+
+def test_blacks_and_whites_move_the_clipping_points():
+    assert curve_at(0.22, blacks=-1.0) == 0.0
+    assert curve_at(0.24, blacks=-1.0) > 0.0
+    assert curve_at(0.81, whites=1.0) == 1.0
+    assert curve_at(0.75, whites=1.0) < 1.0
+
+
+def test_shadows_and_highlights_follow_the_pivot():
+    x = np.linspace(0, 1, 1001)
+    for pivot in (0.2, 0.7):
+        points = (0.0, pivot, 1.0)
+        lift = curve_at(x, shadows=1.0, tone_points=points) - x
+        drop = curve_at(x, highlights=-1.0, tone_points=points) - x
+        assert x[lift.argmax()] < pivot < x[drop.argmin()]
+
+
+def test_low_contrast_range_scales_the_effect():
+    full = curve_at(0.1, shadows=1.0) - 0.1
+    narrow = curve_at(0.3, shadows=1.0, tone_points=(0.25, 0.5, 0.75)) - 0.3
+    assert narrow == pytest.approx(full * 0.5**2.5, rel=0.05)
+
+
+@pytest.mark.parametrize("bad", [(0.5, 0.4, 0.9), (0.1, 0.9, 0.9), (-0.1, 0.5, 1.0)])
+def test_invalid_points_raise(bad):
+    with pytest.raises(ValueError, match="tone_points"):
+        tone_curve(shadows=1.0, tone_points=bad)
+
+
+# --- tone ------------------------------------------------------------------
+
+
+def test_noop_returns_input():
+    img = ramp()
+    assert tone(img) is img
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.float32, np.float64])
+@pytest.mark.parametrize(
+    "shape", [(32, 48), (32, 48, 1), (32, 48, 2), (32, 48, 3), (32, 48, 4)]
+)
+def test_dtype_shape_and_alpha_round_trip(dtype, shape):
+    rng = np.random.default_rng(0)
+    img = rng.random(shape)
+    if dtype in (np.uint8, np.uint16):
+        img = np.rint(img * np.iinfo(dtype).max)
+    img = img.astype(dtype)
+    out = tone(img, shadows=0.5, whites=0.5)
+    assert out.dtype == dtype and out.shape == img.shape
+    if len(shape) == 3 and shape[-1] in (2, 4):
+        np.testing.assert_array_equal(out[..., -1], img[..., -1])
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_bit_depth_independent(local):
+    kwargs = {"shadows": 0.7, "highlights": -0.5, "local": local}
+    for dtype in (np.uint8, np.uint16):
+        hi = np.iinfo(dtype).max
+        img = ramp(dtype=dtype)
+        ref = tone(img / np.float32(hi), **kwargs)
+        np.testing.assert_allclose(tone(img, **kwargs) / hi, ref, atol=0.5 / hi + 1e-5)
+
+
+def test_global_path_applies_the_curve():
+    img = ramp()
+    out = tone(
+        img, blacks=0.3, shadows=0.6, highlights=-0.4, local=False, tone_points=FULL
+    )
+    expected = curve_at(img, blacks=0.3, shadows=0.6, highlights=-0.4)
+    np.testing.assert_allclose(out, expected, atol=1e-5)
+
+
+def test_float_headroom_is_preserved():
+    img = np.array([[-0.2, 0.5, 1.3]], dtype=np.float32)
+    out = tone(img, shadows=0.5, local=False, tone_points=FULL)
+    assert out[0, 0] == pytest.approx(-0.2 + curve_at(0.0, shadows=0.5), abs=1e-5)
+    assert out[0, 2] == pytest.approx(1.3, abs=1e-5)
+
+
+def test_luma_mode_preserves_hue():
+    rng = np.random.default_rng(1)
+    img = rng.uniform(0.05, 0.6, (64, 64, 3)).astype(np.float32)
+    out = tone(img, shadows=1.0, highlights=-0.5)
+    np.testing.assert_allclose(
+        out[..., 0] / out[..., 1], img[..., 0] / img[..., 1], rtol=1e-4
+    )
+
+
+def test_rgb_mode_applies_per_channel():
+    rng = np.random.default_rng(2)
+    img = rng.random((32, 32, 3)).astype(np.float32)
+    out = tone(img, shadows=0.8, channels="rgb", local=False, tone_points=FULL)
+    for c in range(3):
         np.testing.assert_allclose(
-            out[0, 0] / out[0, 0, 0], img[0, 0] / img[0, 0, 0], atol=1e-5
+            out[..., c], curve_at(img[..., c], shadows=0.8), atol=1e-5
         )
 
-    def test_rgb_mode_applies_per_channel(self):
-        img = np.zeros((4, 4, 3), dtype=np.float32)
-        img[...] = (0.30, 0.12, 0.06)
-        luma = adjust.tone(img, shadows=0.8, channels="luma")
-        rgb = adjust.tone(img, shadows=0.8, channels="rgb")
-        self.assertFalse(np.allclose(luma, rgb))
 
-    def test_grayscale_matches_neutral_color(self):
-        gray = ramp(np.float32)
-        color = np.repeat(gray[..., None], 3, axis=-1)
-        out_gray = adjust.tone(gray, shadows=0.7, whites=-0.4)
-        out_color = adjust.tone(color, shadows=0.7, whites=-0.4)
-        np.testing.assert_allclose(out_color[..., 1], out_gray, atol=1e-5)
+@pytest.mark.parametrize("local", [True, False])
+def test_grayscale_matches_neutral_color(local):
+    gray = ramp()
+    color = np.repeat(gray[..., None], 3, axis=-1)
+    a = tone(gray, shadows=0.6, whites=0.4, local=local)
+    b = tone(color, shadows=0.6, whites=0.4, local=local)
+    np.testing.assert_allclose(b[..., 1], a, atol=1e-5)
 
-    def test_rejects_bad_arguments(self):
-        img = np.zeros((4, 4), dtype=np.uint8)
-        self.assertRaises(ValueError, adjust.tone, img, shadows=0.5, channels="lab")
-        self.assertRaises(
-            ValueError, adjust.tone, np.zeros((4, 4), dtype=np.int32), shadows=0.5
-        )
-        self.assertRaises(
-            ValueError, adjust.tone, np.zeros((4, 4, 5), dtype=np.uint8), shadows=0.5
-        )
+
+def test_local_path_keeps_relative_detail():
+    # A dark and a light half, each with fine texture: the local path moves
+    # each half by the curve and scales its texture by the same ratio.
+    rng = np.random.default_rng(3)
+    img = (
+        np.where(np.arange(400) < 200, 0.1, 0.7)
+        .astype(np.float32)[None, :]
+        .repeat(400, 0)
+    )
+    img = img + rng.normal(0, 0.01, img.shape).astype(np.float32)
+    out = tone(img, shadows=1.0, tone_points=FULL)
+    dark_in, dark_out = img[100:300, 40:160], out[100:300, 40:160]
+    assert dark_out.mean() == pytest.approx(curve_at(0.1, shadows=1.0), abs=0.01)
+    contrast_in = dark_in.std() / dark_in.mean()
+    assert dark_out.std() / dark_out.mean() == pytest.approx(contrast_in, rel=0.1)
+
+
+def test_explicit_points_give_every_image_the_same_curve():
+    points = (0.05, 0.4, 0.95)
+    a = tone(ramp(), shadows=0.6, local=False, tone_points=points)[0]
+    b = tone(ramp()[:, ::2] * 0.5, shadows=0.6, local=False, tone_points=points)[0]
+    np.testing.assert_allclose(
+        b, np.interp(ramp()[0, ::2] * 0.5, ramp()[0], a), atol=1e-3
+    )
+
+
+def test_rejects_bad_arguments():
+    img = ramp()
+    with pytest.raises(ValueError, match="channels"):
+        tone(img, shadows=0.5, channels="lab")
+    with pytest.raises(ValueError, match="tone_points"):
+        tone(img, shadows=0.5, tone_points="median")
+    with pytest.raises(ValueError, match="dtype"):
+        tone(img.astype(np.int32), shadows=0.5)
+
+
+# --- tone points -----------------------------------------------------------
+
+
+def test_auto_points_of_a_ramp():
+    black, pivot, white = auto_tone_points(ramp(4096))
+    assert black == pytest.approx(0.001, abs=1e-3)
+    assert pivot == pytest.approx(0.5, abs=1e-3)
+    assert white == pytest.approx(0.999, abs=1e-3)
+
+
+def test_auto_points_ignore_specks():
+    # Dense enough that the raw 99.9th percentile would land on a speck
+    rng = np.random.default_rng(4)
+    img = np.full((1536, 1536), 0.3, dtype=np.float32)
+    img += rng.uniform(-0.1, 0.1, img.shape).astype(np.float32)
+    img[rng.random(img.shape) < 0.005] = 1.0
+    assert np.percentile(img, 99.9) == 1.0
+    assert auto_tone_points(img)[2] < 0.6
+
+
+def test_auto_points_integer_input_matches_float():
+    img = ramp(dtype=np.uint16)
+    np.testing.assert_allclose(
+        auto_tone_points(img), auto_tone_points(img / 65535.0), atol=1e-4
+    )
+
+
+def test_auto_points_luma_vs_rgb_and_alpha():
+    img = np.zeros((8, 256, 4), dtype=np.float32)
+    img[..., 0] = np.linspace(0.0, 1.0, 256)
+    img[..., 3] = 1.0
+    luma = auto_tone_points(img, channels="luma")
+    rgb = auto_tone_points(img, channels="rgb")
+    assert luma[2] == pytest.approx(0.2126, abs=1e-3)
+    assert rgb[2] == pytest.approx(1.0, abs=5e-3)
+
+
+def test_flat_image_falls_back_to_full_range():
+    black, pivot, white = auto_tone_points(np.full((64, 64), 0.4))
+    assert (black, white) == (0.0, 1.0)
+    assert pivot == pytest.approx(0.4)
+
+
+def test_pivot_stays_inside_the_range():
+    img = np.zeros((64, 64), dtype=np.float32)
+    img[:, :4] = np.linspace(0.0, 1.0, 64)[:, None]
+    black, pivot, white = auto_tone_points(img)
+    assert pivot >= black + 0.05 * (white - black)
+
+
+def test_pipeline_arguments():
+    _, cmds = parse_and_build(["-tone=0,0.5"])
+    assert cmds[0][1] == {
+        "blacks": 0.0,
+        "shadows": 0.5,
+        "highlights": 0.0,
+        "whites": 0.0,
+    }
+    _, cmds = parse_and_build(["-tone-global=0,0.5,0,0,0.1,0.4,0.9"])
+    assert cmds[0][1]["tone_points"] == (0.1, 0.4, 0.9)
+    with pytest.raises(ValueError, match="BLACK,PIVOT,WHITE"):
+        parse_and_build(["-tone=0,0.5,0,0,0.1,0.4"])
 
 
 class TestShadowsHighlights(unittest.TestCase):

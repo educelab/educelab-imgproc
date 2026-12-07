@@ -3,6 +3,7 @@ from functools import partial
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QPalette, Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -378,8 +379,8 @@ class DStretchCard(BaseCard):
 
 
 class ToneCard(BaseCard):
-    """Blacks/shadows/highlights/whites tone controls, in the manner of the
-    Photoshop Camera Raw basic panel."""
+    """Blacks/shadows/highlights/whites tone controls, calibrated to the
+    Photoshop Camera Raw basic panel (1.0 here is 100 there)."""
 
     _SLIDERS = (
         ("Blacks", "blacks"),
@@ -390,8 +391,8 @@ class ToneCard(BaseCard):
 
     def __init__(self, parent=None):
         super().__init__("Tone", parent)
-        self.setMinimumHeight(420)
-        self.setMaximumHeight(420)
+        self.setMinimumHeight(450)
+        self.setMaximumHeight(450)
 
         ctrls = QGroupBox("Tone")
         ctrls_layout = QVBoxLayout()
@@ -402,18 +403,22 @@ class ToneCard(BaseCard):
         for label, key in self._SLIDERS:
             ctrls_layout.addWidget(QLabel(label))
             slider = LabeledDoubleSlider(Qt.Orientation.Horizontal)
-            # 1.0 is the calibration point, not a limit; the controls stay
-            # well behaved past it, so leave headroom to push further.
-            slider.slider.setRange(-2, 2)
-            slider.slider.setInterval(0.05)
+            slider.slider.setRange(-1, 1)
+            slider.slider.setInterval(0.01)
             slider.slider.setValue(0)
             slider.doubleValueChanged.connect(lambda x: self.settingsChanged.emit())
             ctrls_layout.addWidget(slider)
             self._sliders[key] = slider
 
+        self._local = QCheckBox("Preserve local detail")
+        self._local.setChecked(True)
+        self._local.toggled.connect(lambda x: self.settingsChanged.emit())
+        ctrls_layout.addWidget(self._local)
+
     @property
     def apply_function(self):
-        return partial(imgproc.tone, **{k: s.value() for k, s in self._sliders.items()})
+        kwargs = {k: s.value() for k, s in self._sliders.items()}
+        return partial(imgproc.tone, local=self._local.isChecked(), **kwargs)
 
 
 _adjustments_menu = {

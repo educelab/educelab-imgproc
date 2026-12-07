@@ -31,6 +31,7 @@ _fn_map = {
     "shadows-highlights": shadows_highlights,
     "sharpen": sharpen,
     "tone": tone,
+    "tone-global": partial(tone, local=False),
     "stretch": stretch,
     "pstretch": stretch_percentile,
 }
@@ -60,9 +61,11 @@ def commands_description() -> str:
     \t\t\tAdjust shadows and highlights
     -sharpen{=RADIUS{,AMOUNT}}
     \t\t\tUnsharp masking filter
-    -tone=BLACKS{,SHADOWS{,HIGHLIGHTS{,WHITES{,LO,HI}}}}
-    \t\t\tBlacks/shadows/highlights/whites tone adjustment. LO,HI set the
-    \t\t\tblack and white points (default: image percentiles; 0,1 for fixed).
+    -tone=BLACKS{,SHADOWS{,HIGHLIGHTS{,WHITES{,BLACK,PIVOT,WHITE}}}}
+    \t\t\tCamera Raw-style tone controls; 1.0 matches Camera Raw's 100.
+    \t\t\tBLACK,PIVOT,WHITE fix the tone points (default: from the image).
+    -tone-global=BLACKS{,SHADOWS{,HIGHLIGHTS{,WHITES{,BLACK,PIVOT,WHITE}}}}
+    \t\t\tAs -tone, with shadows/highlights as a global curve (faster)
     -stretch=MIN,MAX
     \t\t\tLinear contrast stretch to absolute values
     -pstretch=MIN,MAX
@@ -158,16 +161,19 @@ class Parsers:
         defaults = {"blacks": 0.0, "shadows": 0.0, "highlights": 0.0, "whites": 0.0}
         parsed = parse_parameter_list(
             val,
-            ["blacks", "shadows", "highlights", "whites", "lo", "hi"],
-            [float] * 6,
+            ["blacks", "shadows", "highlights", "whites", "black", "pivot", "white"],
+            [float] * 7,
             num_required=1,
             mode="+",
         )
-        if ("lo" in parsed) != ("hi" in parsed):
-            raise ValueError("-tone needs both LO and HI to set the tone range")
-        if "lo" in parsed:
-            parsed["tone_range"] = (parsed.pop("lo"), parsed.pop("hi"))
+        points = [parsed.pop(k) for k in ("black", "pivot", "white") if k in parsed]
+        if points and len(points) != 3:
+            raise ValueError("-tone needs all of BLACK,PIVOT,WHITE to set tone points")
+        if points:
+            parsed["tone_points"] = tuple(points)
         return defaults | parsed
+
+    tone_global = tone
 
     @staticmethod
     def stretch(sep, val):
