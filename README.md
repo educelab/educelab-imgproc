@@ -8,7 +8,7 @@ It should not be considered a total replacement for those other, wonderful
 toolkits.
 
 ## Requirements
-- Python 3.9+
+- Python 3.11+
 
 ## Installation
 
@@ -25,12 +25,29 @@ functions. To run:
 
 ```shell
 # Install this module with GUI dependencies
-python -m pip install educelab-imgproc[gui]
+python -m pip install "educelab-imgproc[gui]"
 
 # Run the GUI
-el_imgproc
+el-imgproc
 ```
 
 ## API Documentation
 
-Visit our API documentation [here](https://educelab.gitlab.io/educelab-imgproc/).
+Visit our API documentation [here](https://educelab-imgproc.readthedocs.io/).
+
+## Development
+
+Either pip (25.1+) or [uv](https://docs.astral.sh/uv/) can be used.
+
+```shell
+# pip
+python -m venv .venv
+source .venv/bin/activate
+pip install -e . --group dev
+pytest
+ruff check . && ruff format .
+
+# uv
+uv run pytest
+uv run ruff check . && uv run ruff format .
+```
