@@ -381,15 +381,15 @@ class ToneCard(BaseCard):
     """Blacks/shadows/highlights/whites tone controls, in the manner of the
     Photoshop Camera Raw basic panel."""
 
-    _SLIDERS = [
+    _SLIDERS = (
         ("Blacks", "blacks"),
         ("Shadows", "shadows"),
         ("Highlights", "highlights"),
         ("Whites", "whites"),
-    ]
+    )
 
     def __init__(self, parent=None):
-        super(ToneCard, self).__init__("Tone", parent)
+        super().__init__("Tone", parent)
         self.setMinimumHeight(420)
         self.setMaximumHeight(420)
 

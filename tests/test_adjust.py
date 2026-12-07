@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-import educelab.imgproc.adjust as adjust
+from educelab.imgproc import adjust
 
 RAMP_W = 2048
 _TONE_CONTROLS = ("blacks", "shadows", "highlights", "whites")
