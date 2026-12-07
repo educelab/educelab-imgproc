@@ -13,7 +13,7 @@ from educelab.imgproc.properties import dynamic_range
 
 def ndarray_to_qimage(image: np.ndarray) -> QImage:
     if image.ndim > 3:
-        raise ValueError(f'unsupported image dimension: {image.ndim}')
+        raise ValueError(f"unsupported image dimension: {image.ndim}")
 
     if image.ndim == 2:
         image = image[..., np.newaxis]
@@ -36,19 +36,20 @@ def ndarray_to_qimage(image: np.ndarray) -> QImage:
         image[:3] /= image[..., 3:4]
         pix_fmt = QImage.Format.Format_ARGB32
     else:
-        raise ValueError(f'unsupported number of channels: {cns}')
+        raise ValueError(f"unsupported number of channels: {cns}")
 
     if image.dtype != np.uint8:
         image = as_dtype(image, np.uint8)
 
-    image = QImage(image.data, image.shape[1], image.shape[0], image.strides[0],
-                   pix_fmt)
+    image = QImage(
+        image.data, image.shape[1], image.shape[0], image.strides[0], pix_fmt
+    )
 
     return image
 
 
 class ApplicationLogFilter(logging.Filter):
-    allowed_names = ['ImgProc', 'educelab']
+    allowed_names = ["ImgProc", "educelab"]
 
     def filter(self, record):
         for a in self.allowed_names:
@@ -58,15 +59,14 @@ class ApplicationLogFilter(logging.Filter):
 
 
 def setup_logging(log_level=logging.INFO):
-    app_dir = QStandardPaths.writableLocation(
-        QStandardPaths.AppLocalDataLocation)
-    log_dir = Path(app_dir) / 'logs'
+    app_dir = QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)
+    log_dir = Path(app_dir) / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_file = log_dir / 'ImgProc_log.txt'
+    log_file = log_dir / "ImgProc_log.txt"
 
     # Formats
-    date_format = '%Y-%m-%d %H:%M:%S UTC'
-    line_format = '[%(asctime)s] [%(name)s] [%(levelname)s] %(message)s'
+    date_format = "%Y-%m-%d %H:%M:%S UTC"
+    line_format = "[%(asctime)s] [%(name)s] [%(levelname)s] %(message)s"
 
     # Setup formatter
     logger_frmt = logging.Formatter(fmt=line_format, datefmt=date_format)
@@ -84,14 +84,13 @@ def setup_logging(log_level=logging.INFO):
     stderr_hndl.addFilter(log_filter)
     handlers.append(stderr_hndl)
 
-    file_hndl = RotatingFileHandler(filename=log_file,
-                                    maxBytes=5000000,
-                                    backupCount=10)
+    file_hndl = RotatingFileHandler(filename=log_file, maxBytes=5000000, backupCount=10)
     file_hndl.setLevel(log_level)
     file_hndl.setFormatter(logger_frmt)
     file_hndl.addFilter(log_filter)
     handlers.append(file_hndl)
 
     # noinspection PyArgumentList
-    logging.basicConfig(format=line_format, level=log_level,
-                        datefmt=date_format, handlers=handlers)
+    logging.basicConfig(
+        format=line_format, level=log_level, datefmt=date_format, handlers=handlers
+    )

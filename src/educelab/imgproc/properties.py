@@ -14,13 +14,13 @@ def dynamic_range(t):
     elif t in (np.uint8, np.uint16, np.float32, np.float64):
         dtype = t
     else:
-        raise ValueError(f'Unsupported input type: {t}')
+        raise ValueError(f"Unsupported input type: {t}")
 
     if dtype == np.uint8:
         return 0, 255
     elif dtype == np.uint16:
         return 0, 65535
     elif dtype in (np.float32, np.float64):
-        return 0., 1.
+        return 0.0, 1.0
     else:
-        raise ValueError(f'Unsupported dtype: {t}')
+        raise ValueError(f"Unsupported dtype: {t}")

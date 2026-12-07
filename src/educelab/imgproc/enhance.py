@@ -39,22 +39,22 @@ def curves(image, x, y=None, **kwargs):
         x = np.array(x)
 
     if x.ndim == 0 or x.ndim > 2:
-        raise ValueError('x must be of shape (n,) or (n, 2)')
+        raise ValueError("x must be of shape (n,) or (n, 2)")
 
     if y is None:
         if x.shape[-1] != 2:
-            raise ValueError('missing y of shape (n,) or x of shape (n, 2)')
+            raise ValueError("missing y of shape (n,) or x of shape (n, 2)")
         y = x[..., 1]
         x = x[..., 0]
     else:
         y = np.array(y)
         if x.ndim != 1 or y.ndim != 1:
-            raise ValueError('x and y must be of shape (n,)')
+            raise ValueError("x and y must be of shape (n,)")
         elif x.shape != y.shape:
-            raise ValueError('x and y do not have the same length n')
+            raise ValueError("x and y do not have the same length n")
 
     # default kwargs
-    defaults = {'bc_type': 'natural'}
+    defaults = {"bc_type": "natural"}
     kwargs = defaults | kwargs
 
     return CubicSpline(x, y, **kwargs)(image)
@@ -76,30 +76,32 @@ def stretch_percentile(image, min_perc, max_perc, **kwargs):
     return exposure.rescale_intensity(image, in_range=(min_val, max_val), **kwargs)
 
 
-def stretch_binned_percentile(image, percent: Union[float, List2F, None] = None,
-                              bins=256, **kwargs):
+def stretch_binned_percentile(
+    image, percent: Union[float, List2F, None] = None, bins=256, **kwargs
+):
     """Alternative version of
     :func:`~educelab.imgproc.enhance.stretch_percentile` that uses percentiles
     calculated from intensity binning.
     """
     if percent is None:
-        percent = (.35, .35)
+        percent = (0.35, 0.35)
     elif isinstance(percent, float):
         percent = (percent, percent)
     elif isinstance(percent, tuple):
         pass
     else:
         raise ValueError(
-            f'unsupported type {type(percent)}, must be '
-            f'[float, Sequence[float, float], None]')
+            f"unsupported type {type(percent)}, must be "
+            f"[float, Sequence[float, float], None]"
+        )
 
     # calculate histogram
     hist, edges = np.histogram(image, bins=bins)
 
     # find the lower and upper bins which saturate clip_% pixels low and high
-    threshold = int(image.size * percent[0] / 200.)
+    threshold = int(image.size * percent[0] / 200.0)
     c = (np.cumsum(hist) < threshold).argmin()
-    threshold = int(image.size * percent[1] / 200.)
+    threshold = int(image.size * percent[1] / 200.0)
     d = bins - 1 - (np.cumsum(hist[::-1]) < threshold).argmin()
 
     # convert the bin to a low and high pixel value

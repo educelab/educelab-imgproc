@@ -10,11 +10,12 @@ _ROI_REGEX = re.compile(_ROI_REGEX)
 
 
 def parse_roi_params(roi_str: str):
-    """ Parse an image region-of-interest string of the form :code:`WxH+X+Y`.
+    """Parse an image region-of-interest string of the form :code:`WxH+X+Y`.
 
     :param roi_str: ROI string
     :return: ROI dataclass
     """
+
     # ROI return value
     @dataclass
     class ROI:
@@ -24,12 +25,12 @@ def parse_roi_params(roi_str: str):
         h: int = None
 
         def __str__(self):
-            return f'(x:{self.x}, y:{self.y}, w:{self.w}, h:{self.h})'
+            return f"(x:{self.x}, y:{self.y}, w:{self.w}, h:{self.h})"
 
     # Parse the ROI parameters
     match = _ROI_REGEX.match(roi_str)
     if not match:
-        raise ValueError(f'cannot parse ROI from str: {roi_str}')
+        raise ValueError(f"cannot parse ROI from str: {roi_str}")
 
     # Convert to ints
     roi = ROI()

@@ -45,6 +45,6 @@ gamma_correction = exposure.adjust_gamma
 See: `skimage.exposure.adjust_gamma() <https://scikit-image.org/docs/stable/api/skimage.exposure.html#skimage.exposure.adjust_gamma>`_
 """
 
-normalize = partial(exposure.rescale_intensity, out_range=(0., 1.))
+normalize = partial(exposure.rescale_intensity, out_range=(0.0, 1.0))
 """Rescale an image's effective dynamic range (min and max values) to the 
 range [0, 1]."""

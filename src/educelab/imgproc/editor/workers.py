@@ -23,8 +23,8 @@ class ProcessImageRunnable(QRunnable):
             image = self.apply_fn(self.image)
             self.signals.pipelineComplete.emit((image, self.ts))
         except Exception as e:
-            logger = logging.getLogger('ImgProc')
-            logger.exception('Error applying processing pipeline')
+            logger = logging.getLogger("ImgProc")
+            logger.exception("Error applying processing pipeline")
 
 
 class ProcessImageWorker(QObject):
@@ -45,6 +45,6 @@ class ProcessImageWorker(QObject):
             self.pipelineComplete.emit((image, ts))
             self.workerWaiting.emit()
         except Exception as e:
-            logger = logging.getLogger('ImgProc')
-            logger.exception('Error applying processing pipeline')
+            logger = logging.getLogger("ImgProc")
+            logger.exception("Error applying processing pipeline")
             self.workerError.emit()

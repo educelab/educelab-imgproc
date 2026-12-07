@@ -21,7 +21,7 @@ def as_dtype(image, dtype) -> np.ndarray:
     out_min, out_max = (float(x) for x in dynamic_range(dtype))
 
     if image.dtype in (np.float32, np.float64):
-        image = np.clip(image, a_min=0., a_max=1.)
+        image = np.clip(image, a_min=0.0, a_max=1.0)
 
     image = out_min + (image - in_min) * (out_max - out_min) / (in_max - in_min)
     return image.astype(dtype)
@@ -44,5 +44,5 @@ def uint_to_dtype(image, bpc: int, dtype=np.float32) -> np.ndarray:
     :rtype: ArrayLike
     """
 
-    image = image / (2 ** bpc - 1)
+    image = image / (2**bpc - 1)
     return as_dtype(image, dtype)

@@ -2,8 +2,13 @@ import numpy as np
 from sklearn.decomposition import IncrementalPCA, PCA
 
 
-def fit(x, components: int = None, incremental: bool = False,
-        batch_size: int = None, roi=None):
+def fit(
+    x,
+    components: int = None,
+    incremental: bool = False,
+    batch_size: int = None,
+    roi=None,
+):
     """Calculate the first N principal components transforms for :code:`x`.
 
     :param x: Multichannel image of shape :code:`(C, H, W)`.
@@ -17,19 +22,19 @@ def fit(x, components: int = None, incremental: bool = False,
     """
     # Validate number of components
     if components is not None and not (1 < components <= x.shape[0]):
-        raise ValueError(f'Requested components ({components}) outside '
-                         f'range [1, {x.shape[0]}]')
+        raise ValueError(
+            f"Requested components ({components}) outside range [1, {x.shape[0]}]"
+        )
 
     # Setup new PCA
     if incremental:
-        pca = IncrementalPCA(n_components=components,
-                             batch_size=batch_size)
+        pca = IncrementalPCA(n_components=components, batch_size=batch_size)
     else:
         pca = PCA(n_components=components)
 
     # Crop training data to ROI
     if roi is not None:
-        x = x[:, roi.y:roi.y + roi.h, roi.x:roi.x + roi.w]
+        x = x[:, roi.y : roi.y + roi.h, roi.x : roi.x + roi.w]
 
     # Flatten input
     x_flat = x.reshape((x.shape[0], -1))

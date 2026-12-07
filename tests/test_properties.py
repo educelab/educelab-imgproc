@@ -12,10 +12,10 @@ class TestDynamicRange(unittest.TestCase):
         self.assertEqual(props.dynamic_range(np.uint16), (0, 65535))
 
     def test_f32_dtype(self):
-        self.assertEqual(props.dynamic_range(np.float32), (0., 1.))
+        self.assertEqual(props.dynamic_range(np.float32), (0.0, 1.0))
 
     def test_f64_dtype(self):
-        self.assertEqual(props.dynamic_range(np.float64), (0., 1.))
+        self.assertEqual(props.dynamic_range(np.float64), (0.0, 1.0))
 
     def test_u8_image(self):
         x = np.zeros((5, 5), dtype=np.uint8)
@@ -27,11 +27,11 @@ class TestDynamicRange(unittest.TestCase):
 
     def test_f32_image(self):
         x = np.zeros((5, 5), dtype=np.float32)
-        self.assertEqual(props.dynamic_range(x), (0., 1.))
+        self.assertEqual(props.dynamic_range(x), (0.0, 1.0))
 
     def test_f64_image(self):
         x = np.zeros((5, 5), dtype=np.float64)
-        self.assertEqual(props.dynamic_range(x), (0., 1.))
+        self.assertEqual(props.dynamic_range(x), (0.0, 1.0))
 
     def test_unsupported_types(self):
         self.assertRaises(ValueError, props.dynamic_range, int)
@@ -44,5 +44,5 @@ class TestDynamicRange(unittest.TestCase):
         self.assertRaises(ValueError, props.dynamic_range, np.int64)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

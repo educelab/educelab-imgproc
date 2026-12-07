@@ -2,11 +2,18 @@ from typing import Union
 
 import numpy as np
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import (QPixmap, QMouseEvent, QImage, QWheelEvent, QPainter,
-                           QColor)
+from PySide6.QtGui import QPixmap, QMouseEvent, QImage, QWheelEvent, QPainter, QColor
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
-from PySide6.QtWidgets import (QFrame, QGraphicsView, QGraphicsScene, QLabel,
-                               QSlider, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QFrame,
+    QGraphicsView,
+    QGraphicsScene,
+    QLabel,
+    QSlider,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from educelab.imgproc.editor.util import ndarray_to_qimage
 
@@ -38,7 +45,8 @@ class ImageViewer(QFrame):
         self._viewport = ZoomGraphicsView()
         self._viewport.setViewport(QOpenGLWidget())
         self._viewport.setRenderHint(
-            QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            QPainter.Antialiasing | QPainter.SmoothPixmapTransform
+        )
         self._viewport.setDragMode(QGraphicsView.ScrollHandDrag)
         self._zoomable = True
 
@@ -51,8 +59,7 @@ class ImageViewer(QFrame):
         layout.addWidget(self._viewport)
         self.setLayout(layout)
 
-        self.setSizePolicy(QSizePolicy.MinimumExpanding,
-                           QSizePolicy.MinimumExpanding)
+        self.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.MinimumExpanding)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         self.zoom_fit()
@@ -65,8 +72,7 @@ class ImageViewer(QFrame):
             self._scene.removeItem(self._pix_map_item)
             self._pix_map_item = self._scene.addPixmap(QPixmap.fromImage(image))
             self._pix_map_item.setTransformationMode(Qt.SmoothTransformation)
-            self._pix_map_item.setOffset(-image.width() / 2,
-                                         -image.height() / 2)
+            self._pix_map_item.setOffset(-image.width() / 2, -image.height() / 2)
             self.zoom_fit()
         else:
             self._pix_map_item.setPixmap(QPixmap.fromImage(image))
@@ -88,22 +94,22 @@ class IndicatorWidget(QLabel):
         self.set_ready()
 
     def set_ready(self):
-        self.setStyleSheet(
-            'QLabel{border-radius:5px;background-color:limegreen}')
+        self.setStyleSheet("QLabel{border-radius:5px;background-color:limegreen}")
 
     def set_running(self):
-        self.setStyleSheet('QLabel{border-radius:5px;background-color:#d47500}')
+        self.setStyleSheet("QLabel{border-radius:5px;background-color:#d47500}")
 
     def set_error(self):
-        self.setStyleSheet('QLabel{border-radius:5px;background-color:Red}')
+        self.setStyleSheet("QLabel{border-radius:5px;background-color:Red}")
 
     def set_color(self, color: QColor):
         c = color.name()
-        self.setStyleSheet(f'QLabel{{border-radius:5px;background-color:{c}}}')
+        self.setStyleSheet(f"QLabel{{border-radius:5px;background-color:{c}}}")
 
 
 class IntSlider(QSlider):
     """https://stackoverflow.com/a/61439160"""
+
     intValuePreview = Signal(int)
     intValueChanged = Signal(int)
     _last_val = None
@@ -134,6 +140,7 @@ class IntSlider(QSlider):
 
 class DoubleSlider(QSlider):
     """https://stackoverflow.com/a/61439160"""
+
     doubleValuePreview = Signal(float)
     doubleValueChanged = Signal(float)
     _last_val = None
@@ -195,7 +202,7 @@ class DoubleSlider(QSlider):
     def setInterval(self, value):
         # To avoid division by zero
         if not value:
-            raise ValueError('Interval of zero specified')
+            raise ValueError("Interval of zero specified")
         self.interval = value
         self._range_adjusted()
 
@@ -228,7 +235,7 @@ class LabeledIntSlider(QWidget):
         self.layout().addWidget(val_label)
         val_label.setAlignment(Qt.AlignHCenter)
         val_label.setText(str(self.slider.value()))
-        self.slider.intValuePreview.connect(lambda v: val_label.setText(f'{v}'))
+        self.slider.intValuePreview.connect(lambda v: val_label.setText(f"{v}"))
 
     def value(self):
         return self.slider.value()
@@ -258,8 +265,7 @@ class LabeledDoubleSlider(QWidget):
         self.layout().addWidget(val_label)
         val_label.setAlignment(Qt.AlignHCenter)
         val_label.setText(str(self.slider.value()))
-        self.slider.doubleValuePreview.connect(
-            lambda v: val_label.setText(f'{v:.03g}'))
+        self.slider.doubleValuePreview.connect(lambda v: val_label.setText(f"{v:.03g}"))
 
     def value(self):
         return self.slider.value()
