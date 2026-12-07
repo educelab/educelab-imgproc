@@ -5,8 +5,6 @@ from scipy.interpolate import CubicSpline
 from skimage import exposure
 from skimage.color import lab2rgb
 
-from educelab.imgproc import as_dtype
-
 List2F = Sequence[float, float, ...]
 
 clahe = exposure.equalize_adapthist
@@ -139,7 +137,7 @@ def dstretch(image, m_tgt=None, sigma_tgt=None):
     _lambda = np.diag(_lambda)
 
     # stretch
-    s = np.diag(1/ np.sqrt(np.diag(_lambda)))
+    s = np.diag(1 / np.sqrt(np.diag(_lambda)))
 
     # compute transform
     # TODO: corr: t = sigma_tgt * v * s * v.T * inv(sigma)
@@ -150,16 +148,16 @@ def dstretch(image, m_tgt=None, sigma_tgt=None):
     return b.reshape(image.shape)
 
 
-
 def main():
     import imageio.v3 as iio
+
     from educelab.imgproc.conversion import as_dtype
-    from skimage.color import lab2rgb
-    img = as_dtype(lab2rgb(iio.imread('PHerc0758Cr01_PSC.tif')), np.float32)
+
+    img = as_dtype(lab2rgb(iio.imread("PHerc0758Cr01_PSC.tif")), np.float32)
     res = dstretch(img)
-    res = stretch_percentile(res, 0., 100., out_range=(0, 255)).astype(np.uint8)
-    iio.imwrite('dstretch.tif', res)
+    res = stretch_percentile(res, 0.0, 100.0, out_range=(0, 255)).astype(np.uint8)
+    iio.imwrite("dstretch.tif", res)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
