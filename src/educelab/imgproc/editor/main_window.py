@@ -88,10 +88,6 @@ class MainWindow(QMainWindow):
 
         self._load_settings()
 
-    def __del__(self):
-        # clear running jobs
-        QThreadPool.globalInstance().clear()
-
     def keyPressEvent(self, event: QKeyEvent):
         if event.key() == Qt.Key_Space and self._show_raw is False:
             logger = logging.getLogger("ImgProc")
@@ -110,6 +106,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent):
         self._save_settings()
+        # Drop queued pipeline jobs. Done here rather than in __del__, which
+        # may run after Qt has torn down the global pool.
+        QThreadPool.globalInstance().clear()
         event.accept()
 
     def _save_settings(self):
