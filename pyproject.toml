@@ -1,6 +1,64 @@
 [build-system]
-requires = [
-    "setuptools>=51",
-    "wheel"
-]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "educelab-imgproc"
+version = "0.7.0a0"
+description = "EduceLab image processing module"
+readme = "README.md"
+authors = [{ name = "Seth Parker", email = "c.seth.parker@uky.edu" }]
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: OS Independent",
+    "Typing :: Typed",
+]
+dependencies = [
+    "educelab-cmdparse>=0.2",
+    "numpy",
+    "scipy",
+    "scikit-image",
+    "scikit-learn",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6", "PySide6-QtAds", "imageio", "imagecodecs"]
+
+[project.urls]
+Homepage = "https://github.com/educelab/educelab-imgproc"
+Repository = "https://github.com/educelab/educelab-imgproc"
+Documentation = "https://educelab-imgproc.readthedocs.io/"
+
+[project.gui-scripts]
+el-imgproc = "educelab.imgproc.editor.main:main"
+# Pre-template name, kept so existing installs keep working
+el_imgproc = "educelab.imgproc.editor.main:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+docs = ["sphinx", "sphinx_rtd_theme"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["educelab*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"*" = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+
+[tool.ruff]
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B"]

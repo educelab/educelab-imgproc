@@ -18,7 +18,7 @@ sys.path.insert(0, str(module_path))
 project = 'educelab-imgproc'
 copyright = f'{dt.now(tz.utc).year} EduceLab, University of Kentucky'
 author = 'EduceLab'
-release = metadata.version('educelab.imgproc')
+release = metadata.version('educelab-imgproc')
 version = '.'.join(release.split('.')[:2])
 
 
