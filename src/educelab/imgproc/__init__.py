@@ -1,6 +1,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from .adjust import (
+    auto_tone_range,
     brightness,
     brightness_contrast,
     contrast,
@@ -26,6 +27,7 @@ from .properties import dynamic_range
 
 __all__ = [
     "as_dtype",
+    "auto_tone_range",
     "brightness",
     "brightness_contrast",
     "clahe",

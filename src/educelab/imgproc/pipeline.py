@@ -60,8 +60,9 @@ def commands_description() -> str:
     \t\t\tAdjust shadows and highlights
     -sharpen{=RADIUS{,AMOUNT}}
     \t\t\tUnsharp masking filter
-    -tone=BLACKS{,SHADOWS{,HIGHLIGHTS{,WHITES}}}
-    \t\t\tBlacks/shadows/highlights/whites tone adjustment
+    -tone=BLACKS{,SHADOWS{,HIGHLIGHTS{,WHITES{,LO,HI}}}}
+    \t\t\tBlacks/shadows/highlights/whites tone adjustment. LO,HI set the
+    \t\t\tblack and white points (default: image percentiles; 0,1 for fixed).
     -stretch=MIN,MAX
     \t\t\tLinear contrast stretch to absolute values
     -pstretch=MIN,MAX
@@ -157,11 +158,15 @@ class Parsers:
         defaults = {"blacks": 0.0, "shadows": 0.0, "highlights": 0.0, "whites": 0.0}
         parsed = parse_parameter_list(
             val,
-            ["blacks", "shadows", "highlights", "whites"],
-            [float, float, float, float],
+            ["blacks", "shadows", "highlights", "whites", "lo", "hi"],
+            [float] * 6,
             num_required=1,
             mode="+",
         )
+        if ("lo" in parsed) != ("hi" in parsed):
+            raise ValueError("-tone needs both LO and HI to set the tone range")
+        if "lo" in parsed:
+            parsed["tone_range"] = (parsed.pop("lo"), parsed.pop("hi"))
         return defaults | parsed
 
     @staticmethod

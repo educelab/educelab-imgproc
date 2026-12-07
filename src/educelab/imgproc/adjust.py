@@ -323,6 +323,13 @@ _LUMA_REC709 = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 #: adjustment is applied as a neutral offset instead.
 _LUMA_EPS = 1e-6
 
+#: Percentiles that set the black and white points for :code:`tone_range="auto"`.
+_TONE_AUTO_PERCENTILES = (0.1, 99.9)
+
+#: Below this span, an automatic tone range falls back to the full range so a
+#: nearly flat image doesn't get an extreme curve.
+_TONE_MIN_SPAN = 0.05
+
 #: Raised-cosine basis for the tone controls, as
 #: :code:`name: (center, width_low, width_high, amplitude, free_lobe)`. The
 #: lobes are mirrored about 0.5 so that blacks/whites and shadows/highlights are
@@ -381,12 +388,25 @@ def _tone_bump(x, center, width_low, width_high):
     return 0.5 * (1.0 + np.cos(np.pi * u))
 
 
-def tone_curve(blacks=0.0, shadows=0.0, highlights=0.0, whites=0.0, levels=4096):
+def tone_curve(
+    blacks=0.0,
+    shadows=0.0,
+    highlights=0.0,
+    whites=0.0,
+    levels=4096,
+    tone_range=(0.0, 1.0),
+):
     """Build the intensity transfer function applied by :py:func:`tone`.
 
     The curve is the identity plus one raised-cosine bump per control, then
     projected onto the monotone non-decreasing functions. Useful on its own for
     plotting or for feeding :py:func:`educelab.imgproc.curves`.
+
+    The bumps are laid out over :code:`tone_range`, the image's black and white
+    points, and scaled to its span, so each control acts on the same part of
+    the image's own tonal range whatever that range is. Outside it the curve
+    continues with slope 1 from its end values, so tones beyond the points move
+    with their neighbors rather than jumping.
 
     :param blacks: Black point adjustment. Negative crushes blacks, positive
            lifts them.
@@ -395,6 +415,7 @@ def tone_curve(blacks=0.0, shadows=0.0, highlights=0.0, whites=0.0, levels=4096)
     :param whites: White point adjustment. Positive blows out whites, negative
            pulls them in.
     :param levels: Number of samples used to represent the curve.
+    :param tone_range: :code:`(black_point, white_point)` in [0, 1].
     :return: :code:`(x, y)`, each of shape :code:`(levels,)`, sampling the
              curve over the normalized intensity domain [0, 1].
 
@@ -407,7 +428,10 @@ def tone_curve(blacks=0.0, shadows=0.0, highlights=0.0, whites=0.0, levels=4096)
     flatten against it, which is the black crush or highlight blowout being
     asked for.
     """
+    lo, hi = _check_tone_range(tone_range)
+    span = hi - lo
     x = np.linspace(0.0, 1.0, levels, dtype=np.float64)
+    u = np.clip((x - lo) / span, 0.0, 1.0)
     y = x.copy()
     for name, val in (
         ("blacks", blacks),
@@ -419,7 +443,7 @@ def tone_curve(blacks=0.0, shadows=0.0, highlights=0.0, whites=0.0, levels=4096)
             continue
         center, width_low, width_high, amplitude, free = _TONE_BASIS[name]
         width_low, width_high = _tone_lobes(val, width_low, width_high, amplitude, free)
-        y += val * amplitude * _tone_bump(x, center, width_low, width_high)
+        y += span * val * amplitude * _tone_bump(u, center, width_low, width_high)
 
     # Project onto the monotone non-decreasing functions so that no combination
     # of controls can invert the tone ordering. Flat runs are exactly the
@@ -429,6 +453,46 @@ def tone_curve(blacks=0.0, shadows=0.0, highlights=0.0, whites=0.0, levels=4096)
     np.maximum.accumulate(y, out=y)
     np.clip(y, 0.0, 1.0, out=y)
     return x, y
+
+
+def _check_tone_range(tone_range):
+    lo, hi = (float(v) for v in tone_range)
+    if not 0.0 <= lo < hi <= 1.0:
+        raise ValueError(f"tone_range must satisfy 0 <= lo < hi <= 1: {tone_range}")
+    return lo, hi
+
+
+def auto_tone_range(image, channels="luma"):
+    """Black and white points for :py:func:`tone`, from the image's 0.1st and
+    99.9th percentiles.
+
+    :py:func:`tone` calls this when :code:`tone_range="auto"`. Call it directly
+    to compute the points once, for example on a reference capture, and pass
+    them to every image in a set so they all get the same curve.
+
+    :param image: Input image, as accepted by :py:func:`tone`.
+    :param channels: As for :py:func:`tone`. In :code:`'luma'` mode the points
+           come from the luma of color input; otherwise from all channel values.
+    :return: :code:`(black_point, white_point)` in [0, 1]. A span under 0.05
+             returns :code:`(0.0, 1.0)`.
+    """
+    image = np.asarray(image)
+    if image.ndim == 3 and image.shape[-1] in (2, 4):
+        image = image[..., :-1]
+
+    # Percentiles are stable on a subsample; keep it near a million values
+    step = max(1, int(np.sqrt(image.shape[0] * image.shape[1] / 1e6)))
+    sample = image[::step, ::step]
+
+    if channels == "luma" and sample.ndim == 3 and sample.shape[-1] == 3:
+        values = _to_unit(sample) @ _LUMA_REC709
+    else:
+        values = _to_unit(sample)
+    lo, hi = np.percentile(values, _TONE_AUTO_PERCENTILES)
+    lo, hi = float(np.clip(lo, 0.0, 1.0)), float(np.clip(hi, 0.0, 1.0))
+    if hi - lo < _TONE_MIN_SPAN:
+        return 0.0, 1.0
+    return lo, hi
 
 
 def _eval_tone_curve(values, curve_x, curve_y):
@@ -498,6 +562,7 @@ def tone(
     whites=0.0,
     channels="luma",
     levels=4096,
+    tone_range="auto",
 ):
     """Blacks/shadows/highlights/whites tone adjustment, in the manner of the
     Photoshop Camera Raw basic panel.
@@ -512,6 +577,12 @@ def tone(
 
     Blacks and whites move the clipping points. Pushed hard, they flatten the
     curve against 0 or 1, which crushes or blows the corresponding end.
+
+    By default the controls are laid out over the image's own tonal range (see
+    :py:func:`auto_tone_range`), as in Camera Raw, so they act the same on a
+    low-contrast capture as on a full-range one. That makes the curve depend on
+    the image: to give a set of images the same curve, compute the range once
+    and pass it explicitly.
 
     Color input is handled by applying the curve to Rec. 709 luma and scaling
     each pixel's triplet by the resulting ratio, which preserves hue and
@@ -535,10 +606,15 @@ def tone(
            Ignored for grayscale input.
     :param levels: Number of samples used to represent the curve. Integer input
            is mapped through an exact lookup table regardless of this value.
+    :param tone_range: Black and white points the controls are laid out over.
+           :code:`'auto'` (default) uses :py:func:`auto_tone_range`,
+           :code:`'full'` uses (0, 1), or pass :code:`(black, white)` in [0, 1].
     :return: Tone-adjusted image, in the input dtype.
     """
     if channels not in ("luma", "rgb"):
         raise ValueError(f"unsupported channels mode: {channels}")
+    if isinstance(tone_range, str) and tone_range not in ("auto", "full"):
+        raise ValueError(f"unsupported tone_range: {tone_range}")
 
     if blacks == 0.0 and shadows == 0.0 and highlights == 0.0 and whites == 0.0:
         return image
@@ -562,7 +638,13 @@ def tone(
     else:
         raise ValueError(f"unsupported number of channels: {cns}")
 
-    curve_x, curve_y = tone_curve(blacks, shadows, highlights, whites, levels)
+    if tone_range == "auto":
+        tone_range = auto_tone_range(image, channels)
+    elif tone_range == "full":
+        tone_range = (0.0, 1.0)
+    curve_x, curve_y = tone_curve(
+        blacks, shadows, highlights, whites, levels, tone_range
+    )
 
     if channels == "luma" and img_in.ndim == 3 and img_in.shape[-1] == 3:
         output = _tone_luma(img_in, dtype, curve_x, curve_y)
