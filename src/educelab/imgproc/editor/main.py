@@ -1,13 +1,10 @@
 import logging
 import sys
+from importlib.util import find_spec
 
 
 def has_pyside() -> bool:
-    try:
-        import PySide6.QtCore
-    except ImportError:
-        return False
-    return True
+    return find_spec("PySide6") is not None
 
 
 def main():
@@ -19,8 +16,9 @@ def main():
 
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtWidgets import QApplication
-    from educelab.imgproc.editor.util import setup_logging
+
     from educelab.imgproc.editor.main_window import MainWindow
+    from educelab.imgproc.editor.util import setup_logging
 
     app = QApplication(sys.argv)
     QCoreApplication.setOrganizationName("EduceLab")

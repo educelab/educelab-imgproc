@@ -2,14 +2,15 @@ import logging
 import time
 from pathlib import Path
 
-import PySide6QtAds as ads
 import numpy as np
+import PySide6QtAds as ads
 from PIL import Image
-from PySide6.QtCore import QStandardPaths, QSettings, Signal, QThreadPool
-from PySide6.QtGui import QAction, QKeySequence, QCloseEvent, Qt, QKeyEvent
-from PySide6.QtWidgets import QMainWindow, QFileDialog
+from PySide6.QtCore import QSettings, QStandardPaths, QThreadPool, Signal
+from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent, QKeySequence, Qt
+from PySide6.QtWidgets import QFileDialog, QMainWindow
 from PySide6QtAds import CDockManager, CDockWidget
-from educelab.imgproc import clip, as_dtype
+
+from educelab.imgproc import as_dtype, clip
 from educelab.imgproc.editor.cards import CardListWidget
 from educelab.imgproc.editor.widgets import ImageViewer, IndicatorWidget
 from educelab.imgproc.editor.workers import ProcessImageRunnable
@@ -24,7 +25,7 @@ class MainWindow(QMainWindow):
     pipelineSubmitted = Signal(object)
 
     def __init__(self, parent=None):
-        super(MainWindow, self).__init__(parent)
+        super().__init__(parent)
 
         settings = QSettings()
 
@@ -97,7 +98,7 @@ class MainWindow(QMainWindow):
             logger.debug("switching to raw image")
             self._show_raw = True
             self.image_viewer.set_image(self.raw_image)
-        super(MainWindow, self).keyPressEvent(event)
+        super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event: QKeyEvent):
         if event.key() == Qt.Key_Space and self._show_raw is True:
@@ -105,7 +106,7 @@ class MainWindow(QMainWindow):
             logger.debug("switching to edited image")
             self._show_raw = False
             self.image_viewer.set_image(self.edit_image)
-        super(MainWindow, self).keyPressEvent(event)
+        super().keyPressEvent(event)
 
     def closeEvent(self, event: QCloseEvent):
         self._save_settings()
@@ -147,7 +148,7 @@ class MainWindow(QMainWindow):
             if img.mode == "LAB":
                 self.raw_image = np.array(img.convert(mode="RGB"))
                 logger.warning(
-                    f"Image converted to RGB from LAB: {str(Path(file_path).name)}"
+                    f"Image converted to RGB from LAB: {Path(file_path).name!s}"
                 )
                 self.statusBar().showMessage(
                     "WARNING: Image converted to RGB from LAB", 10000

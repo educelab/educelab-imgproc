@@ -84,7 +84,7 @@ def shadows_highlights(
     compress=0.5,
     shadows_correct=1.0,
     highlights_correct=0.5,
-    bilateral_radius: int = None,
+    bilateral_radius: int | None = None,
     sigma: float = 1,
 ):
     """Image shadows and highlights correct. Ported from
@@ -198,7 +198,7 @@ def shadows_highlights(
         href = np.where(abs_la > low_approx, 1.0 / abs_la, 1.0 / low_approx)
         href = np.copysign(href, 1.0 - la)
 
-        chunk = 1.0 if highlights2 > 1.0 else highlights2
+        chunk = min(highlights2, 1.0)
         optrans = chunk * highlights_xform
         highlights2 -= 1.0
 
@@ -246,7 +246,7 @@ def shadows_highlights(
         href = np.where(abs_la > low_approx, 1 / abs_la, 1.0 / low_approx)
         href = np.copysign(href, 1.0 - la)
 
-        chunk = 1.0 if shadows2 > 1.0 else shadows2
+        chunk = min(shadows2, 1.0)
         optrans = chunk * shadows_xform
         shadows2 -= 1.0
 

@@ -49,7 +49,7 @@ def ndarray_to_qimage(image: np.ndarray) -> QImage:
 
 
 class ApplicationLogFilter(logging.Filter):
-    allowed_names = ["ImgProc", "educelab"]
+    allowed_names = ("ImgProc", "educelab")
 
     def filter(self, record):
         for a in self.allowed_names:

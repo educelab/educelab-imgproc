@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import argparse
 import textwrap
+from collections.abc import Callable
 from functools import partial
-from typing import Callable, List, Tuple, Dict
 
 from educelab.cmdparse import parse, parse_parameter_list
 from numpy.typing import ArrayLike
@@ -13,9 +13,9 @@ from .correction import gamma_correction, normalize
 from .enhance import clahe, clip, curves, stretch, stretch_percentile
 from .filters import sharpen
 
-CommandStrList = List[str]
-Command = Tuple[str, Dict]
-CommandList = List[Command]
+CommandStrList = list[str]
+Command = tuple[str, dict]
+CommandList = list[Command]
 Pipeline = Callable[[ArrayLike], ArrayLike]
 
 _fn_map = {
@@ -93,7 +93,7 @@ class Parsers:
 
         node_list = val.split(":")
         node_list = [n.split(",") for n in node_list]
-        for idx, n in enumerate(node_list):
+        for _idx, n in enumerate(node_list):
             if len(n) != 2:
                 raise ValueError(f"Unsupported curves parameter: {','.join(n)}")
         node_list = [[float(n[0]), float(n[1])] for n in node_list]
@@ -170,7 +170,7 @@ def build_pipeline(cmd_list: CommandList) -> Pipeline:
     return pipeline_fn
 
 
-def parse_and_build(cmd_strs: CommandStrList) -> Tuple[Pipeline, CommandList]:
+def parse_and_build(cmd_strs: CommandStrList) -> tuple[Pipeline, CommandList]:
     """Parse command arguments and build the pipeline function.
 
     :param cmd_strs: List of commands returned by argparse.

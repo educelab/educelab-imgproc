@@ -1,10 +1,9 @@
 import json
 import subprocess
 from pathlib import Path
-from typing import List, Dict, Union
 
 
-def write(file: Union[str, Path], tags: List[str]):
+def write(file: str | Path, tags: list[str]):
     """Write image metadata tags to an image file using ExifTool. Existing file
     will be overwritten.
 
@@ -22,9 +21,9 @@ def write(file: Union[str, Path], tags: List[str]):
 
 
 def copy_all(
-    src: Union[str, Path],
-    dest: Union[str, Path],
-    extra_tags: List[str] = None,
+    src: str | Path,
+    dest: str | Path,
+    extra_tags: list[str] | None = None,
     overwrite=True,
 ):
     """Copy tag metadata from source image to destination image.
@@ -64,7 +63,9 @@ def copy_all(
     subprocess.run(cmd, check=True)
 
 
-def read_tags(file: Union[str, Path, List[Path]], tags: List[str] = None) -> List[Dict]:
+def read_tags(
+    file: str | Path | list[Path], tags: list[str] | None = None
+) -> list[dict]:
     """Get metadata tags for a file or list of files.
 
     :param file: Path or list of Paths to image files
@@ -82,12 +83,12 @@ def read_tags(file: Union[str, Path, List[Path]], tags: List[str] = None) -> Lis
     # Append all input files
     if isinstance(file, str):
         cmd.append(file)
-    if isinstance(file, Path):
+    elif isinstance(file, Path):
         cmd.append(str(file))
     elif isinstance(file, list):
         cmd.extend([str(f) for f in file])
     else:
-        raise ValueError(f"Unsupported type for argument file: {type(file)}")
+        raise TypeError(f"Unsupported type for argument file: {type(file)}")
 
     # Run exiftool
     res = subprocess.run(cmd, check=True, capture_output=True, text=True)

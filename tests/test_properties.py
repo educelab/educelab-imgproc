@@ -1,6 +1,7 @@
 import unittest
 
 import numpy as np
+
 import educelab.imgproc.properties as props
 
 

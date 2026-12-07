@@ -7,16 +7,17 @@
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
 import sys
-from pathlib import Path
+from datetime import UTC
+from datetime import datetime as dt
 from importlib import metadata
-from datetime import datetime as dt, timezone as tz
+from pathlib import Path
 
 module_path = Path("../../src/").resolve()
 sys.path.insert(0, str(module_path))
 
 
 project = "educelab-imgproc"
-copyright = f"{dt.now(tz.utc).year} EduceLab, University of Kentucky"
+copyright = f"{dt.now(UTC).year} EduceLab, University of Kentucky"
 author = "EduceLab"
 release = metadata.version("educelab-imgproc")
 version = ".".join(release.split(".")[:2])

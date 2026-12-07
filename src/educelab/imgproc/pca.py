@@ -1,12 +1,12 @@
 import numpy as np
-from sklearn.decomposition import IncrementalPCA, PCA
+from sklearn.decomposition import PCA, IncrementalPCA
 
 
 def fit(
     x,
-    components: int = None,
+    components: int | None = None,
     incremental: bool = False,
-    batch_size: int = None,
+    batch_size: int | None = None,
     roi=None,
 ):
     """Calculate the first N principal components transforms for :code:`x`.

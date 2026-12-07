@@ -1,6 +1,6 @@
 import logging
 
-from PySide6.QtCore import QObject, Signal, QRunnable
+from PySide6.QtCore import QObject, QRunnable, Signal
 
 
 class ProcessImageSignals(QObject):
@@ -12,7 +12,7 @@ class ProcessImageSignals(QObject):
 
 class ProcessImageRunnable(QRunnable):
     def __init__(self, image, apply_fn, ts):
-        super(ProcessImageRunnable, self).__init__()
+        super().__init__()
         self.image = image
         self.apply_fn = apply_fn
         self.ts = ts
@@ -22,7 +22,7 @@ class ProcessImageRunnable(QRunnable):
         try:
             image = self.apply_fn(self.image)
             self.signals.pipelineComplete.emit((image, self.ts))
-        except Exception as e:
+        except Exception:
             logger = logging.getLogger("ImgProc")
             logger.exception("Error applying processing pipeline")
 
@@ -44,7 +44,7 @@ class ProcessImageWorker(QObject):
             image = apply_fn(image)
             self.pipelineComplete.emit((image, ts))
             self.workerWaiting.emit()
-        except Exception as e:
+        except Exception:
             logger = logging.getLogger("ImgProc")
             logger.exception("Error applying processing pipeline")
             self.workerError.emit()

@@ -1,24 +1,23 @@
 from functools import partial
-from typing import List
 
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QPalette, Qt
 from PySide6.QtWidgets import (
-    QPushButton,
-    QVBoxLayout,
-    QSizePolicy,
-    QFrame,
-    QWidget,
-    QHBoxLayout,
-    QLabel,
-    QSlider,
-    QScrollArea,
-    QLayout,
-    QTreeWidget,
-    QTreeWidgetItem,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLayout,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSlider,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from educelab import imgproc
@@ -32,7 +31,7 @@ class CardListWidget(QScrollArea):
     settingsChanged = Signal()
 
     def __init__(self, parent=None):
-        super(CardListWidget, self).__init__(parent=parent)
+        super().__init__(parent=parent)
 
         self.setBackgroundRole(QPalette.Base)
         self.setFrameStyle(QFrame.StyledPanel | QFrame.Sunken)
@@ -79,8 +78,8 @@ class CardListWidget(QScrollArea):
         self._cards_holder.layout().removeWidget(w)
 
         # update the cards
-        for idx, w in enumerate(self._cards):
-            w.list_index = idx + 1
+        for i, w in enumerate(self._cards):
+            w.list_index = i + 1
 
         self.settingsChanged.emit()
 
@@ -106,7 +105,7 @@ class CardListWidget(QScrollArea):
 
 class AddCard(QPushButton):
     def __init__(self, parent=None):
-        super(AddCard, self).__init__(parent)
+        super().__init__(parent)
         self.setLayout(QVBoxLayout())
         self.layout().setContentsMargins(0, 0, 0, 0)
         self.layout().setAlignment(Qt.AlignCenter)
@@ -154,7 +153,7 @@ class BaseCard(QFrame):
     _label = None
 
     def __init__(self, label=None, parent=None):
-        super(BaseCard, self).__init__(parent)
+        super().__init__(parent)
         self.setLayout(QVBoxLayout())
         self.setBackgroundRole(QPalette.Window)
         self.setAutoFillBackground(True)
@@ -236,7 +235,7 @@ class DoubleSliderCard(BaseCard):
         init_val=0,
         parent=None,
     ):
-        super(DoubleSliderCard, self).__init__(label=label, parent=parent)
+        super().__init__(label=label, parent=parent)
 
         ctrls_widget = QWidget()
         ctrls_layout = QVBoxLayout()
@@ -272,7 +271,7 @@ class DoubleSliderCard(BaseCard):
 
 class HighlightsShadowsCard(BaseCard):
     def __init__(self, parent=None):
-        super(HighlightsShadowsCard, self).__init__("Highlights/Shadows", parent)
+        super().__init__("Highlights/Shadows", parent)
         self.setMinimumHeight(600)
         self.setMaximumHeight(600)
 
@@ -376,7 +375,7 @@ _adjustments_menu = {
 
 class AdjustmentsMenu(QDialog):
     def __init__(self, parent=None):
-        super(AdjustmentsMenu, self).__init__(parent=parent)
+        super().__init__(parent=parent)
         layout = QVBoxLayout()
         self.setWindowTitle("New Adjustment")
         self.setLayout(layout)
@@ -387,7 +386,7 @@ class AdjustmentsMenu(QDialog):
         items = []
         for group, values in _adjustments_menu.items():
             item = QTreeWidgetItem([group])
-            for value in values.keys():
+            for value in values:
                 child = QTreeWidgetItem([value])
                 item.addChild(child)
             items.append(item)
@@ -411,7 +410,7 @@ class AdjustmentsMenu(QDialog):
             selected.parent() is not None and selected.childCount() == 0
         )
 
-    def selected_adjustment(self) -> List[str]:
+    def selected_adjustment(self) -> list[str]:
         keys = []
         item = self._tree.selectedItems()[0]
         keys.append(item.text(0))

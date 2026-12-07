@@ -1,16 +1,14 @@
-from typing import Union
-
 import numpy as np
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPixmap, QMouseEvent, QImage, QWheelEvent, QPainter, QColor
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap, QWheelEvent
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
     QFrame,
-    QGraphicsView,
     QGraphicsScene,
+    QGraphicsView,
     QLabel,
-    QSlider,
     QSizePolicy,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -20,7 +18,7 @@ from educelab.imgproc.editor.util import ndarray_to_qimage
 
 class ZoomGraphicsView(QGraphicsView):
     def __init__(self, parent=None, zooming=True):
-        super(ZoomGraphicsView, self).__init__(parent)
+        super().__init__(parent)
         self._zoom_enabled = zooming
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
 
@@ -40,7 +38,7 @@ class ImageViewer(QFrame):
     _pix_map_item = None
 
     def __init__(self, parent=None):
-        super(ImageViewer, self).__init__(parent)
+        super().__init__(parent)
 
         self._viewport = ZoomGraphicsView()
         self._viewport.setViewport(QOpenGLWidget())
@@ -64,7 +62,7 @@ class ImageViewer(QFrame):
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         self.zoom_fit()
 
-    def set_image(self, image: Union[QImage, np.ndarray], refit=False):
+    def set_image(self, image: QImage | np.ndarray, refit=False):
         if isinstance(image, np.ndarray):
             image = ndarray_to_qimage(image)
 
@@ -88,7 +86,7 @@ class ImageViewer(QFrame):
 
 class IndicatorWidget(QLabel):
     def __init__(self, parent=None):
-        super(IndicatorWidget, self).__init__(parent=parent)
+        super().__init__(parent=parent)
         self.setMinimumSize(10, 10)
         self.setMaximumSize(10, 10)
         self.set_ready()
@@ -115,7 +113,7 @@ class IntSlider(QSlider):
     _last_val = None
 
     def __init__(self, *args, **kargs):
-        super(IntSlider, self).__init__(*args, **kargs)
+        super().__init__(*args, **kargs)
         self.sliderPressed.connect(self._on_press)
         self.sliderReleased.connect(self._on_release)
         self.valueChanged.connect(self._on_value_changed)
@@ -146,7 +144,7 @@ class DoubleSlider(QSlider):
     _last_val = None
 
     def __init__(self, *args, **kargs):
-        super(DoubleSlider, self).__init__(*args, **kargs)
+        super().__init__(*args, **kargs)
         self._min = 0
         self._max = 99
         self.interval = 1
@@ -174,17 +172,17 @@ class DoubleSlider(QSlider):
 
     def setValue(self, value):
         index = round((value - self._min) / self.interval)
-        return super(DoubleSlider, self).setValue(index)
+        return super().setValue(index)
 
     def value(self):
         return self.index * self.interval + self._min
 
     @property
     def index(self):
-        return super(DoubleSlider, self).value()
+        return super().value()
 
     def setIndex(self, index):
-        return super(DoubleSlider, self).setValue(index)
+        return super().setValue(index)
 
     def setMinimum(self, value):
         self._min = value
@@ -208,7 +206,7 @@ class DoubleSlider(QSlider):
 
     def _range_adjusted(self):
         number_of_steps = int((self._max - self._min) / self.interval)
-        super(DoubleSlider, self).setMaximum(number_of_steps)
+        super().setMaximum(number_of_steps)
 
 
 class LabeledIntSlider(QWidget):
@@ -219,7 +217,7 @@ class LabeledIntSlider(QWidget):
     slider: IntSlider = None
 
     def __init__(self, orientation: Qt.Orientation = None, parent=None):
-        super(LabeledIntSlider, self).__init__(parent=None)
+        super().__init__(parent=None)
         self.setLayout(QVBoxLayout())
         self.layout().setSpacing(0)
         self.layout().setContentsMargins(0, 0, 0, 0)
@@ -249,7 +247,7 @@ class LabeledDoubleSlider(QWidget):
     slider: DoubleSlider = None
 
     def __init__(self, orientation: Qt.Orientation = None, parent=None):
-        super(LabeledDoubleSlider, self).__init__(parent=None)
+        super().__init__(parent=None)
         self.setLayout(QVBoxLayout())
         self.layout().setSpacing(0)
         self.layout().setContentsMargins(0, 0, 0, 0)

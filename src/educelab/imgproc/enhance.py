@@ -1,9 +1,8 @@
 from collections.abc import Sequence
-from typing import Union
 
 import numpy as np
-from skimage import exposure
 from scipy.interpolate import CubicSpline
+from skimage import exposure
 
 List2F = Sequence[float, float, ...]
 
@@ -77,7 +76,7 @@ def stretch_percentile(image, min_perc, max_perc, **kwargs):
 
 
 def stretch_binned_percentile(
-    image, percent: Union[float, List2F, None] = None, bins=256, **kwargs
+    image, percent: float | List2F | None = None, bins=256, **kwargs
 ):
     """Alternative version of
     :func:`~educelab.imgproc.enhance.stretch_percentile` that uses percentiles
