@@ -119,12 +119,15 @@ def dstretch(
     target_mean: float | Sequence[float] | None = None,
     target_sigma: float | Sequence[float] | None = None,
 ) -> np.ndarray:
-    """Decorrelation stretch.
+    """Decorrelation stretch, as described by Gillespie, Kahle & Walker
+    (`1986 <https://doi.org/10.1016/0034-4257(86)90044-1>`_).
 
     Removes the correlation between channels, then gives each channel the
     target mean and standard deviation. This exaggerates subtle color
-    differences while keeping hues close to the original. Follows MATLAB's
-    `decorrstretch <https://www.mathworks.com/help/images/ref/decorrstretch.html>`_.
+    differences while keeping hues close to the original. The modes and
+    defaults match MATLAB's
+    `decorrstretch <https://www.mathworks.com/help/images/ref/decorrstretch.html>`_,
+    so results are comparable.
 
     The result is not clipped and often falls outside [0, 1]. Follow it with
     :py:func:`clip` or a contrast stretch such as :py:func:`stretch_percentile`.
