@@ -107,6 +107,8 @@ class Parsers:
     def dstretch(sep, val):
         defaults = {"mode": "correlation"}
         parsed = parse_parameter_list(val, ["mode"], [str])
+        if parsed.get("mode", "correlation") not in ("correlation", "covariance"):
+            raise ValueError(f"Unsupported dstretch mode: {parsed['mode']}")
         return defaults | parsed
 
     @staticmethod

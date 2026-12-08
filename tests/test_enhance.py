@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from educelab.imgproc import dstretch
+from educelab.imgproc import as_dtype, dstretch
 from educelab.imgproc.pipeline import parse_and_build
 
 
@@ -65,12 +65,25 @@ def test_dtype_and_shape():
 
 @pytest.mark.parametrize(
     "image",
-    [np.zeros((8, 8)), np.zeros((8, 8, 1))],
-    ids=["2d", "one-channel"],
+    [np.zeros((8, 8)), np.zeros((8, 8, 1)), np.zeros((8, 8, 2))],
+    ids=["2d", "one-channel", "gray-alpha"],
 )
 def test_needs_multiple_channels(image):
-    with pytest.raises(ValueError, match="two channels"):
+    with pytest.raises(ValueError, match="two color channels"):
         dstretch(image)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.uint8])
+def test_alpha_passes_through(dtype):
+    rgb = correlated_image()
+    alpha = np.linspace(0, 1, rgb[..., 0].size).reshape(*rgb.shape[:2], 1)
+    rgba = np.concatenate([rgb, alpha.astype(np.float32)], axis=-1)
+    if dtype == np.uint8:
+        rgba = (np.clip(rgba, 0, 1) * 255).round().astype(np.uint8)
+    out = dstretch(rgba)
+    assert out.shape == rgba.shape
+    np.testing.assert_allclose(out[..., :3], dstretch(rgba[..., :3]))
+    np.testing.assert_allclose(out[..., 3:], as_dtype(rgba[..., 3:], out.dtype))
 
 
 def test_constant_channel_raises():
@@ -100,3 +113,21 @@ def test_pipeline_command(cmd, mode):
     fn, cmds = parse_and_build([cmd])
     assert cmds == [("dstretch", {"mode": mode})]
     np.testing.assert_allclose(fn(image), dstretch(image, mode=mode))
+
+
+def test_pipeline_rejects_unknown_mode():
+    with pytest.raises(ValueError, match="mode"):
+        parse_and_build(["-dstretch=pca"])
+
+
+@pytest.mark.parametrize(
+    ("image", "match"),
+    [
+        (np.array([[[0.1, 0.2, 0.3]]]), "two pixels"),
+        (np.where(np.eye(8)[..., None], np.nan, correlated_image((8, 8))), "finite"),
+    ],
+    ids=["one-pixel", "nan"],
+)
+def test_degenerate_input_raises(image, match):
+    with pytest.raises(ValueError, match=match):
+        dstretch(image)

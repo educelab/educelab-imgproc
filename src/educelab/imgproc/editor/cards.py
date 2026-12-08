@@ -3,6 +3,7 @@ from functools import partial
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QPalette, Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -355,6 +356,27 @@ class HighlightsShadowsCard(BaseCard):
         )
 
 
+class DStretchCard(BaseCard):
+    def __init__(self, parent=None):
+        super().__init__("Decorrelation Stretch", parent)
+        self.setMinimumHeight(100)
+        self.setMaximumHeight(100)
+
+        self._mode = QComboBox()
+        self._mode.addItem("Correlation", "correlation")
+        self._mode.addItem("Covariance", "covariance")
+        self._mode.setToolTip(
+            "Correlation weights the channels equally; covariance lets "
+            "high-variance channels dominate"
+        )
+        self._mode.currentIndexChanged.connect(lambda x: self.settingsChanged.emit())
+        self.layout().addWidget(self._mode)
+
+    @property
+    def apply_function(self):
+        return partial(imgproc.dstretch, mode=self._mode.currentData())
+
+
 _adjustments_menu = {
     "Adjust": {
         "Brightness": partial(
@@ -368,7 +390,9 @@ _adjustments_menu = {
         "Shadows": partial(DoubleSliderCard, "Shadows", imgproc.shadows, -100, 100, 1),
     },
     "Correction": {},
-    "Enhance": {},
+    "Enhance": {
+        "Decorrelation Stretch": DStretchCard,
+    },
     "Filters": {},
 }
 

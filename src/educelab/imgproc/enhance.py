@@ -129,7 +129,9 @@ def dstretch(
     The result is not clipped and often falls outside [0, 1]. Follow it with
     :py:func:`clip` or a contrast stretch such as :py:func:`stretch_percentile`.
 
-    :param image: Image with channels on the last axis (at least two).
+    :param image: Image with channels on the last axis (at least two color
+        channels). As elsewhere in the library, the last of 2 or 4 channels is
+        alpha: it is passed through unchanged, so gray+alpha is rejected.
         Integer images are converted to float first.
     :param mode: ``"correlation"`` (default) standardizes the channels before
         decorrelating, so channels with large variance don't dominate.
@@ -142,17 +144,25 @@ def dstretch(
     """
     if mode not in ("correlation", "covariance"):
         raise ValueError(f"Unsupported dstretch mode: {mode}")
+    alpha = None
+    if image.ndim == 3 and image.shape[-1] in (2, 4):
+        image, alpha = image[..., :-1], image[..., -1:]
     if image.ndim < 3 or image.shape[-1] < 2:
-        raise ValueError("dstretch requires an image with at least two channels")
+        raise ValueError("dstretch requires at least two color channels")
 
     if np.issubdtype(image.dtype, np.floating):
         out_dtype = image.dtype
     else:
         image = as_dtype(image, np.float64)
+        alpha = None if alpha is None else as_dtype(alpha, np.float64)
         out_dtype = np.float64
 
     channels = image.shape[-1]
     a = image.reshape(-1, channels).astype(np.float64)
+    if a.shape[0] < 2:
+        raise ValueError("dstretch requires at least two pixels")
+    if not np.isfinite(a).all():
+        raise ValueError("dstretch requires finite pixel values")
     mean = a.mean(axis=0)
     cov = np.cov(a, rowvar=False)
     sigma = np.sqrt(np.diag(cov))
@@ -176,4 +186,7 @@ def dstretch(
     t = tgt_sigma[:, None] * t
 
     b = tgt_mean + (a - mean) @ t.T
-    return b.reshape(image.shape).astype(out_dtype)
+    out = b.reshape(image.shape).astype(out_dtype)
+    if alpha is not None:
+        out = np.concatenate([out, alpha.astype(out_dtype)], axis=-1)
+    return out
