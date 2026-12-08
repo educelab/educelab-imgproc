@@ -47,5 +47,7 @@ def uint_to_dtype(image, bpc: int, dtype=np.float32) -> np.ndarray:
     :rtype: ArrayLike
     """
 
-    image = image / (2**bpc - 1)
+    # Clip here: as_dtype returns float64 unchanged, so values above the
+    # effective range would otherwise pass through.
+    image = np.clip(image / (2**bpc - 1), 0.0, 1.0)
     return as_dtype(image, dtype)

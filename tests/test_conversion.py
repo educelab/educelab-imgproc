@@ -67,3 +67,9 @@ def test_float_output_is_not_rounded():
 def test_uint_to_dtype_rounds_12_bit_to_uint8():
     image = np.array([2048], dtype=np.uint16)  # 127.53 in 8 bits
     assert uint_to_dtype(image, 12, np.uint8)[0] == 128
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_uint_to_dtype_clips_above_effective_range(dtype):
+    image = np.array([4095, 5000], dtype=np.uint16)
+    np.testing.assert_array_equal(uint_to_dtype(image, 12, dtype), [1.0, 1.0])
