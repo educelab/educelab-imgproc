@@ -159,6 +159,20 @@ def test_float_headroom_is_preserved():
     assert out[0, 2] == pytest.approx(1.3, abs=1e-5)
 
 
+def test_negative_luminance_is_not_blown_out():
+    img = np.full((32, 32, 3), 0.3, dtype=np.float32)
+    img[0, 0] = -0.01
+    img[0, 1] = (-0.02, 0.0, 0.0)
+    out = tone(img, shadows=0.3, tone_points=FULL)
+    assert np.abs(out[0, :2]).max() < 0.05
+
+
+@pytest.mark.parametrize("size", [4, 16])
+def test_local_path_handles_small_images(size):
+    img = np.linspace(0.0, 1.0, size * size, dtype=np.float32).reshape(size, size)
+    assert tone(img, shadows=0.5).shape == img.shape
+
+
 def test_luma_mode_preserves_hue():
     rng = np.random.default_rng(1)
     img = rng.uniform(0.05, 0.6, (64, 64, 3)).astype(np.float32)
@@ -281,7 +295,7 @@ def test_rejects_bad_arguments():
 
 
 def test_auto_points_of_a_ramp():
-    black, pivot, white = auto_tone_points(ramp(4096))
+    black, pivot, white = auto_tone_points(ramp(4096), encoding="srgb")
     assert black == pytest.approx(0.001, abs=1e-3)
     assert pivot == pytest.approx(0.5, abs=1e-3)
     assert white == pytest.approx(0.999, abs=1e-3)
@@ -294,7 +308,7 @@ def test_auto_points_ignore_specks():
     img += rng.uniform(-0.1, 0.1, img.shape).astype(np.float32)
     img[rng.random(img.shape) < 0.005] = 1.0
     assert np.percentile(img, 99.9) == 1.0
-    assert auto_tone_points(img)[2] < 0.6
+    assert auto_tone_points(img, encoding="srgb")[2] < 0.6
 
 
 def test_auto_points_integer_input_matches_float():
@@ -310,12 +324,12 @@ def test_auto_points_luma_vs_rgb_and_alpha():
     img[..., 3] = 1.0
     luma = auto_tone_points(img, channels="luma")
     rgb = auto_tone_points(img, channels="rgb")
-    assert luma[2] == pytest.approx(0.2126, abs=1e-3)
+    assert luma[2] == pytest.approx(srgb_encode(0.2126), abs=1e-3)
     assert rgb[2] == pytest.approx(1.0, abs=5e-3)
 
 
 def test_flat_image_falls_back_to_full_range():
-    black, pivot, white = auto_tone_points(np.full((64, 64), 0.4))
+    black, pivot, white = auto_tone_points(np.full((64, 64), 0.4), encoding="srgb")
     assert (black, white) == (0.0, 1.0)
     assert pivot == pytest.approx(0.4)
 
@@ -325,6 +339,18 @@ def test_pivot_stays_inside_the_range():
     img[:, :4] = np.linspace(0.0, 1.0, 64)[:, None]
     black, pivot, white = auto_tone_points(img)
     assert pivot >= black + 0.05 * (white - black)
+
+
+@pytest.mark.parametrize("encoding", ["linear", "srgb"])
+@pytest.mark.parametrize("shape", [(64, 256), (64, 256, 3)])
+def test_auto_points_match_what_tone_uses(encoding, shape):
+    rng = np.random.default_rng(7)
+    img = (rng.uniform(0.0, 1.0, shape) ** 2.2).astype(np.float32)
+    points = auto_tone_points(img, encoding=encoding)
+    kwargs = {"shadows": 0.6, "local": False, "encoding": encoding}
+    np.testing.assert_allclose(
+        tone(img, tone_points=np.array(points), **kwargs), tone(img, **kwargs)
+    )
 
 
 def test_pipeline_arguments():

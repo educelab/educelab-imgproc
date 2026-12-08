@@ -100,13 +100,6 @@ def shadows_highlights(
            control with a linear response.
     :param highlights_gain: [-1, 1] Highlight adjustment. Quadratic, as
            :code:`shadows_gain`.
-
-    .. note::
-       The response is not symmetric about zero: the overlay blend at the heart
-       of this operator can brighten a shadow by up to 2x but can only darken it
-       toward 0, so a positive gain moves considerably more than the equivalent
-       negative one. This is inherent to the algorithm, not a tuning choice.
-       :py:func:`tone` is symmetric by construction.
     :param blur_method: 'bilateral' or 'gaussian'.
     :param whitepoint: [-1, 1] White point adjustment.
     :param compress: [0, 1] Controls effect on midtones. High values limit the
@@ -119,6 +112,13 @@ def shadows_highlights(
            into a global curve. Values on the order of tens of pixels are
            where it behaves as intended.
     :param bilateral_radius: [5, inf) Radius of Bilateral filter kernel.
+
+    .. note::
+       The response is not symmetric about zero: the overlay blend at the heart
+       of this operator can brighten a shadow by up to 2x but can only darken it
+       toward 0, so a positive gain moves considerably more than the equivalent
+       negative one. This is inherent to the algorithm, not a tuning choice.
+       :py:func:`tone` is symmetric by construction.
     """
     # This function is a port of the shadows/highlights function from darktable:
     # https://github.com/darktable-org/darktable/blob/d2c11c4f54066afab21de1cbeb981275c53f0dfb/src/iop/shadhi.c#L343
@@ -175,11 +175,9 @@ def shadows_highlights(
     highlights_gain = 2.0 * highlights_gain
     whitepoint = max(1.0 - whitepoint / 10.0, 0.01)
     compress = np.clip(compress, 0, 0.99)
-    # NB: the parenthesization matters. darktable computes
-    # (ccorrect - 0.5) * sign(gain) + 0.5, which keeps the result in [0, 1] for
-    # either sign of the gain. Dropping the parentheses maps a negative gain to
-    # [1, 2], pushing the chroma blend out of range. This affects chroma only;
-    # the luma response is untouched by these parameters.
+    # As in darktable, (ccorrect - 0.5) * sign(gain) + 0.5 keeps the chroma
+    # blend in [0, 1] for either sign; without the parentheses a negative gain
+    # maps it to [1, 2].
     shadows_correct = (shadows_correct - 0.5) * np.sign(shadows_gain) + 0.5
     highlights_correct = (highlights_correct - 0.5) * np.sign(-highlights_gain) + 0.5
     low_approx = 0.000001
@@ -447,7 +445,9 @@ def tone_curve(
     tone_points=(0.0, 0.5, 1.0),
     levels=4096,
 ):
-    """The transfer function :py:func:`tone` applies with :code:`local=False`.
+    """The transfer function :py:func:`tone` applies with :code:`local=False`
+    to sRGB-encoded grayscale input. Linear and color input go through extra
+    steps (see :py:func:`tone`), so for those it is only the core curve.
 
     Useful for plotting, or for feeding :py:func:`educelab.imgproc.curves`.
     The curve is monotone non-decreasing for any settings.
@@ -520,13 +520,14 @@ def _split_alpha(image):
     raise ValueError(f"unsupported number of channels: {image.shape[-1]}")
 
 
-def auto_tone_points(image, channels="luma"):
+def auto_tone_points(image, channels="luma", encoding="linear"):
     """Black point, pivot and white point for :py:func:`tone`.
 
     The black and white points are the 0.1st and 99.9th percentiles, and the
     pivot is the median, all measured on a block-averaged copy of the image no
     larger than 768 pixels on a side, so isolated specks don't set them. The
-    pivot is kept at least 5% of the range from either end.
+    pivot is kept at least 5% of the range from either end. Like the curves,
+    they are measured on sRGB-encoded values.
 
     :py:func:`tone` calls this with :code:`tone_points="auto"`. Call it
     directly to compute the points once, for example on a reference capture,
@@ -534,15 +535,28 @@ def auto_tone_points(image, channels="luma"):
 
     :param image: Input image, as accepted by :py:func:`tone`.
     :param channels: As for :py:func:`tone`. In :code:`'luma'` mode the points
-           come from the luma of color input; otherwise from all channel values.
+           come from the luminance of color input; otherwise from all channel
+           values.
+    :param encoding: As for :py:func:`tone`. Use the same value you pass there.
     :return: :code:`(black, pivot, white)` in [0, 1]. If the black and white
              points are closer than 0.05, they fall back to 0 and 1.
     """
+    if encoding not in ("linear", "srgb"):
+        raise ValueError(f"unsupported encoding: {encoding}")
     image, _ = _split_alpha(np.asarray(image))
-    work = _to_unit(image)
+    values, _, _ = _tone_values(_to_unit(image), channels, encoding == "linear")
+    return _points_from(values)
+
+
+def _tone_values(work, channels, linear):
+    """The sRGB-encoded values the curves act on: luminance for color input in
+    :code:`'luma'` mode, otherwise the channels. Also returns the linear image
+    and its luminance in :code:`'luma'` mode, else None."""
     if channels == "luma" and work.ndim == 3 and work.shape[-1] == 3:
-        work = work @ _LUMA_REC709.astype(work.dtype)
-    return _points_from(work)
+        lin = work if linear else _srgb_decode(work)
+        luminance = lin @ _LUMA_REC709.astype(work.dtype)
+        return _srgb_encode(luminance), lin, luminance
+    return (_srgb_encode(work) if linear else work), None, None
 
 
 def _points_from(work):
@@ -607,7 +621,8 @@ def _tone_plane(plane, settings, points, local):
         # the same ratio, so texture keeps its contrast relative to its base.
         h, w = inside.shape
         s = _stats_factor(inside.shape)
-        base = guided_filter(inside, _BASE_RADIUS * max(h, w), _BASE_EPS, subsample=s)
+        radius = max(1.0, _BASE_RADIUS * max(h, w))
+        base = guided_filter(inside, radius, _BASE_EPS, subsample=s)
         moved = _lookup(base, sh.astype(np.float32))
         gain = np.clip((moved + 1e-3) / (base + 1e-3), 0.0, _MAX_GAIN)
         out = np.clip(moved + (inside - base) * gain, 0.0, 1.0)
@@ -700,20 +715,15 @@ def tone(
 
     work = _to_unit(img_in)
     linear = encoding == "linear"
-    use_luma = channels == "luma" and work.ndim == 3 and work.shape[-1] == 3
-    if use_luma:
-        lin = work if linear else _srgb_decode(work)
-        luminance = lin @ _LUMA_REC709.astype(work.dtype)
-        values = _srgb_encode(luminance)
-    else:
-        values = _srgb_encode(work) if linear else work
+    values, lin, luminance = _tone_values(work, channels, linear)
+    use_luma = lin is not None
 
-    if tone_points == "auto":
-        points = _points_from(values)
+    if not isinstance(tone_points, str):
+        points = _check_points(tone_points)
     elif tone_points == "full":
         points = (0.0, 0.5, 1.0)
     else:
-        points = _check_points(tone_points)
+        points = _points_from(values)
 
     if use_luma:
         # Camera Raw crushes blacks per channel; everything else follows
@@ -721,9 +731,9 @@ def tone(
         luma_settings = (max(blacks, 0.0), shadows, highlights, whites)
         mapped = _tone_plane(values, luma_settings, points, local)
         target = _srgb_decode(mapped)
-        out = lin * (target / np.maximum(luminance, _LUMA_EPS))[..., None]
-        # Where luminance is ~0 the pixel has no hue to keep; set it to gray
-        dark = np.abs(luminance) <= _LUMA_EPS
+        # Where luminance is ~0 or negative there is no hue to keep; use gray
+        dark = luminance <= _LUMA_EPS
+        out = lin * (target / np.where(dark, 1.0, luminance))[..., None]
         if dark.any():
             out[dark] = target[dark][:, None]
         out = _fit_gamut(out, target)
