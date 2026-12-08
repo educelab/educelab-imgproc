@@ -106,9 +106,12 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent):
         self._save_settings()
-        # Drop queued pipeline jobs. Done here rather than in __del__, which
-        # may run after Qt has torn down the global pool.
-        QThreadPool.globalInstance().clear()
+        # Drop queued pipeline jobs and let running ones finish while their
+        # signals still exist. Done here rather than in __del__, which may run
+        # after Qt has torn down the global pool.
+        pool = QThreadPool.globalInstance()
+        pool.clear()
+        pool.waitForDone()
         event.accept()
 
     def _save_settings(self):

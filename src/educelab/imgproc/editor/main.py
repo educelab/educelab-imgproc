@@ -7,6 +7,16 @@ def has_pyside() -> bool:
     return find_spec("PySide6") is not None
 
 
+def set_app_info():
+    """Name the application, which also gives QSettings its own ImgProc
+    preferences file rather than Qt's shared default."""
+    from PySide6.QtCore import QCoreApplication
+
+    QCoreApplication.setOrganizationName("EduceLab")
+    QCoreApplication.setApplicationName("ImgProc")
+    QCoreApplication.setApplicationVersion("1.0.0")
+
+
 def main():
     if not has_pyside():
         print(
@@ -21,9 +31,7 @@ def main():
     from educelab.imgproc.editor.util import setup_logging
 
     app = QApplication(sys.argv)
-    QCoreApplication.setOrganizationName("EduceLab")
-    QCoreApplication.setApplicationName("ImgProc")
-    QCoreApplication.setApplicationVersion("1.0.0")
+    set_app_info()
 
     setup_logging(log_level=logging.DEBUG)
     logger = logging.getLogger("ImgProc")
