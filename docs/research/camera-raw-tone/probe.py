@@ -1,6 +1,6 @@
 """Probe Camera Raw's basic-panel tone sliders and score imgproc.tone against it.
 
-Needs numpy and tifffile (Pillow for --scan), Photoshop with Camera Raw, and
+Needs numpy, scipy and tifffile (Pillow for --scan), Photoshop with Camera Raw, and
 macOS for the ICC profiles and osascript. See ../camera-raw-tone.md.
 
     python probe.py inputs IN [--scan SCAN.tif]
@@ -123,11 +123,83 @@ def make_inputs(out, scan=None):
     rows = [np.tile((t * np.array(d))[None], (128, 1, 1)) for d in dirs]
     save(out / "color_ramps.tif", np.concatenate(rows, axis=0))
 
+    make_distribution_inputs(out)
+    make_color_inputs(out)
+
     if scan:
         from PIL import Image
 
         im = Image.open(scan).convert("RGB").reduce(4)
         save(out / "real_scan.tif", np.asarray(im).astype(np.float64) / 255)
+
+
+def make_distribution_inputs(out):
+    """Gray ramps whose columns follow a designed tone distribution, for
+    finding the pivot. Each is still a smooth 1-D ramp, so the rendered
+    columns read off as a transfer curve."""
+    from scipy import stats
+
+    q = (np.arange(4096) + 0.5) / 4096
+
+    def profile(ppf):
+        return np.tile(ppf(q), (256, 1))
+
+    ranges = [(0, 0.5), (0, 0.7), (0, 0.25), (0.1, 0.9), (0.2, 1), (0.3, 0.8)]
+    ranges += [(0.4, 1), (0.5, 1), (0.05, 0.35), (0.25, 0.6)]
+    for lo, hi in ranges:
+        save(
+            out / f"p_u_{lo}_{hi}.tif",
+            profile(lambda p, lo=lo, hi=hi: lo + (hi - lo) * p),
+        )
+    for a, b in [(2, 5), (5, 2), (0.5, 0.5), (1, 3), (3, 1), (2, 2), (1, 6), (6, 1)]:
+        save(out / f"p_beta_{a}_{b}.tif", profile(stats.beta(a, b).ppf))
+    for w in (0.2, 0.5, 0.8):  # weight of the dark mode
+        lift = lambda p, w=w: np.where(
+            p < w, 0.05 + 0.2 * p / w, 0.65 + 0.3 * (p - w) / (1 - w)
+        )
+        save(out / f"p_bimodal_{w}.tif", profile(lift))
+    save(
+        out / "p_dark_beta_2_5_on_0_5.tif",
+        profile(lambda p: 0.5 * stats.beta(2, 5).ppf(p)),
+    )
+    save(
+        out / "p_dark_mostly_black.tif",
+        profile(
+            lambda p: np.where(
+                p < 0.7, 0.02 + 0.06 * p / 0.7, 0.08 + 0.82 * (p - 0.7) / 0.3
+            )
+        ),
+    )
+    save(
+        out / "p_bright_mostly_white.tif",
+        profile(
+            lambda p: np.where(
+                p < 0.3, 0.1 + 0.75 * p / 0.3, 0.85 + 0.1 * (p - 0.3) / 0.7
+            )
+        ),
+    )
+
+
+COLORS = {
+    "red": (1, 0, 0),
+    "green": (0, 1, 0),
+    "blue": (0, 0, 1),
+    "yellow": (1, 1, 0),
+    "cyan": (0, 1, 1),
+    "magenta": (1, 0, 1),
+    "red50": (1, 0.5, 0.5),
+    "red25": (1, 0.75, 0.75),
+    "skin": (0.95, 0.7, 0.55),
+    "gray": (1, 1, 1),
+}
+
+
+def make_color_inputs(out):
+    """One color direction per image, black to full color, so neighboring
+    colors can't influence a local operator."""
+    t = np.linspace(0, 1, 4096)[:, None]
+    for name, d in COLORS.items():
+        save(out / f"c_{name}.tif", np.tile((t * np.array(d))[None], (256, 1, 1)))
 
 
 # --- Photoshop batch ---------------------------------------------------------
@@ -174,14 +246,17 @@ def jobs(inp, out):
     get the finer sweep; the surround image only the extremes."""
     for path in sorted(inp.glob("*.tif")):
         name = path.stem
+        controls = CONTROLS
         if name.startswith("ramp_"):
             vals = (-100, -75, -50, -25, 25, 50, 75, 100)
-        elif name == "surround":
+        elif name == "surround" or name.startswith("c_"):
             vals = (-100, 100)
+        elif name.startswith("p_"):
+            vals, controls = (-100, 100), ("shadows", "highlights")
         else:
             vals = (-100, -50, 50, 100)
         yield path, out / f"{name}__base_0.tif", {}
-        for c in CONTROLS:
+        for c in controls:
             for v in vals:
                 yield path, out / f"{name}__{c}_{v}.tif", {c: v}
 
@@ -237,15 +312,17 @@ def extract_curves(out, npz):
     np.savez_compressed(npz, **curves)
 
 
-def score(inp, out, names=None):
+CORE_SET = [
+    "ramp_full", "ramp_low", "patches", "surround",
+    "rng_dark", "rng_bright", "rng_bimodal", "real_scan",
+]  # fmt: skip
+
+
+def score(inp, out, names=CORE_SET):
     """Median and 95th-percentile |ΔL*| between imgproc.tone and Camera Raw,
     for both paths. Camera Raw's own no-op rendering is subtracted first."""
     from educelab.imgproc import tone
 
-    names = names or [
-        "ramp_full", "ramp_low", "patches", "surround",
-        "rng_dark", "rng_bright", "rng_bimodal", "real_scan",
-    ]  # fmt: skip
     totals = {"identity": [], "global": [], "local": []}
     for name in names:
         if not (inp / f"{name}.tif").exists():
@@ -260,8 +337,8 @@ def score(inp, out, names=None):
                 ref = lstar(read(path)) - base + lstar(x)
                 for label, y in (
                     ("identity", x),
-                    ("global", tone(x, **{c: v / 100}, local=False)),
-                    ("local", tone(x, **{c: v / 100})),
+                    ("global", tone(x, **{c: v / 100}, local=False, encoding="srgb")),
+                    ("local", tone(x, **{c: v / 100}, encoding="srgb")),
                 ):
                     err = np.abs(lstar(y) - ref)
                     totals[label].append((np.median(err), np.percentile(err, 95)))
@@ -286,6 +363,7 @@ def main():
     p = sub.add_parser("score")
     p.add_argument("inp", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument("--set", choices=["core", "distribution", "color"], default="core")
     a = ap.parse_args()
     if a.cmd == "inputs":
         make_inputs(a.inp, a.scan)
@@ -294,7 +372,11 @@ def main():
     elif a.cmd == "curves":
         extract_curves(a.out, a.npz)
     else:
-        score(a.inp, a.out)
+        prefix = {"distribution": "p_", "color": "c_"}.get(a.set)
+        names = (
+            sorted(p.stem for p in a.inp.glob(f"{prefix}*.tif")) if prefix else CORE_SET
+        )
+        score(a.inp, a.out, names)
 
 
 if __name__ == "__main__":
