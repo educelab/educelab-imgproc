@@ -44,7 +44,7 @@ def commands_description() -> str:
     -clip{=MIN{,MAX}}
     \t\t\tClip values to range
     -curves{=X0,Y0:X1,Y1:...:Xn,Yn}
-    \t\t\tCurves enhancement. Provide a series of semicolon separated XY pairs.
+    \t\t\tCurves enhancement. Provide colon-separated XY pairs.
     -dstretch{=MODE}
     \t\t\tDecorrelation stretch. MODE is correlation (default) or covariance.
     -exposure{=VAL}
