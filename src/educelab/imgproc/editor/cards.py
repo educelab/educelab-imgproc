@@ -391,8 +391,8 @@ class ToneCard(BaseCard):
 
     def __init__(self, parent=None):
         super().__init__("Tone", parent)
-        self.setMinimumHeight(450)
-        self.setMaximumHeight(450)
+        self.setMinimumHeight(480)
+        self.setMaximumHeight(480)
 
         ctrls = QGroupBox("Tone")
         ctrls_layout = QVBoxLayout()
@@ -415,10 +415,18 @@ class ToneCard(BaseCard):
         self._local.toggled.connect(lambda x: self.settingsChanged.emit())
         ctrls_layout.addWidget(self._local)
 
+        self._linear = QCheckBox("Linear input")
+        self._linear.setChecked(True)
+        self._linear.toggled.connect(lambda x: self.settingsChanged.emit())
+        ctrls_layout.addWidget(self._linear)
+
     @property
     def apply_function(self):
         kwargs = {k: s.value() for k, s in self._sliders.items()}
-        return partial(imgproc.tone, local=self._local.isChecked(), **kwargs)
+        encoding = "linear" if self._linear.isChecked() else "srgb"
+        return partial(
+            imgproc.tone, local=self._local.isChecked(), encoding=encoding, **kwargs
+        )
 
 
 _adjustments_menu = {

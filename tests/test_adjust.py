@@ -140,7 +140,13 @@ def test_bit_depth_independent(local):
 def test_global_path_applies_the_curve():
     img = ramp()
     out = tone(
-        img, blacks=0.3, shadows=0.6, highlights=-0.4, local=False, tone_points=FULL
+        img,
+        blacks=0.3,
+        shadows=0.6,
+        highlights=-0.4,
+        local=False,
+        tone_points=FULL,
+        encoding="srgb",
     )
     expected = curve_at(img, blacks=0.3, shadows=0.6, highlights=-0.4)
     np.testing.assert_allclose(out, expected, atol=1e-5)
@@ -148,7 +154,7 @@ def test_global_path_applies_the_curve():
 
 def test_float_headroom_is_preserved():
     img = np.array([[-0.2, 0.5, 1.3]], dtype=np.float32)
-    out = tone(img, shadows=0.5, local=False, tone_points=FULL)
+    out = tone(img, shadows=0.5, local=False, tone_points=FULL, encoding="srgb")
     assert out[0, 0] == pytest.approx(-0.2 + curve_at(0.0, shadows=0.5), abs=1e-5)
     assert out[0, 2] == pytest.approx(1.3, abs=1e-5)
 
@@ -165,7 +171,9 @@ def test_luma_mode_preserves_hue():
 def test_rgb_mode_applies_per_channel():
     rng = np.random.default_rng(2)
     img = rng.random((32, 32, 3)).astype(np.float32)
-    out = tone(img, shadows=0.8, channels="rgb", local=False, tone_points=FULL)
+    out = tone(
+        img, shadows=0.8, channels="rgb", local=False, tone_points=FULL, encoding="srgb"
+    )
     for c in range(3):
         np.testing.assert_allclose(
             out[..., c], curve_at(img[..., c], shadows=0.8), atol=1e-5
@@ -191,11 +199,61 @@ def test_local_path_keeps_relative_detail():
         .repeat(400, 0)
     )
     img = img + rng.normal(0, 0.01, img.shape).astype(np.float32)
-    out = tone(img, shadows=1.0, tone_points=FULL)
+    out = tone(img, shadows=1.0, tone_points=FULL, encoding="srgb")
     dark_in, dark_out = img[100:300, 40:160], out[100:300, 40:160]
     assert dark_out.mean() == pytest.approx(curve_at(0.1, shadows=1.0), abs=0.01)
     contrast_in = dark_in.std() / dark_in.mean()
     assert dark_out.std() / dark_out.mean() == pytest.approx(contrast_in, rel=0.1)
+
+
+def srgb_encode(lin):
+    lin = np.asarray(lin, dtype=np.float64)
+    return np.where(
+        lin <= 0.0031308, 12.92 * lin, 1.055 * np.abs(lin) ** (1 / 2.4) - 0.055
+    )
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_linear_input_is_adjusted_in_encoded_values(local):
+    lin = ramp()
+    out = tone(lin, shadows=0.6, highlights=-0.4, local=local)
+    ref = tone(
+        srgb_encode(lin).astype(np.float32),
+        shadows=0.6,
+        highlights=-0.4,
+        local=local,
+        encoding="srgb",
+    )
+    np.testing.assert_allclose(srgb_encode(out), ref, atol=1e-4)
+
+
+def test_linear_luma_mode_preserves_linear_ratios():
+    rng = np.random.default_rng(6)
+    lin = rng.uniform(0.01, 0.4, (64, 64, 3)).astype(np.float32)
+    out = tone(lin, shadows=1.0, highlights=-0.5)
+    np.testing.assert_allclose(
+        out[..., 2] / out[..., 0], lin[..., 2] / lin[..., 0], rtol=1e-4
+    )
+
+
+def test_overflowing_colors_desaturate_and_keep_luminance():
+    lin = np.zeros((32, 64, 3), dtype=np.float32)
+    lin[..., 2] = np.linspace(0.0, 1.0, 64)  # pure blue ramp
+    gray = lin @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    out = tone(lin, whites=1.0, local=False)
+    target = tone(gray, whites=1.0, local=False)
+    assert out.max() <= 1.0 + 1e-6
+    np.testing.assert_allclose(out @ [0.2126, 0.7152, 0.0722], target, atol=1e-4)
+    assert out[0, -1, 0] > 0.1  # brightest blue moved toward white
+
+
+def test_crushing_blacks_acts_per_channel():
+    # A dark luminance but a bright blue channel: only per-channel crushing
+    # leaves the blue channel standing
+    lin = np.zeros((16, 16, 3), dtype=np.float32)
+    lin[..., 2] = 0.6
+    out = tone(lin, blacks=-1.0, tone_points=FULL)
+    assert out[..., 2].min() > 0.3
 
 
 def test_explicit_points_give_every_image_the_same_curve():
@@ -213,6 +271,8 @@ def test_rejects_bad_arguments():
         tone(img, shadows=0.5, channels="lab")
     with pytest.raises(ValueError, match="tone_points"):
         tone(img, shadows=0.5, tone_points="median")
+    with pytest.raises(ValueError, match="encoding"):
+        tone(img, shadows=0.5, encoding="gamma")
     with pytest.raises(ValueError, match="dtype"):
         tone(img.astype(np.int32), shadows=0.5)
 
@@ -277,6 +337,9 @@ def test_pipeline_arguments():
     }
     _, cmds = parse_and_build(["-tone-global=0,0.5,0,0,0.1,0.4,0.9"])
     assert cmds[0][1]["tone_points"] == (0.1, 0.4, 0.9)
+    fn, cmds = parse_and_build(["-tone-srgb=0,0.5"])
+    assert cmds[0][0] == "tone-srgb"
+    assert fn(ramp()).shape == ramp().shape
     with pytest.raises(ValueError, match="BLACK,PIVOT,WHITE"):
         parse_and_build(["-tone=0,0.5,0,0,0.1,0.4"])
 

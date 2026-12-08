@@ -32,6 +32,7 @@ _fn_map = {
     "sharpen": sharpen,
     "tone": tone,
     "tone-global": partial(tone, local=False),
+    "tone-srgb": partial(tone, encoding="srgb"),
     "stretch": stretch,
     "pstretch": stretch_percentile,
 }
@@ -62,10 +63,13 @@ def commands_description() -> str:
     -sharpen{=RADIUS{,AMOUNT}}
     \t\t\tUnsharp masking filter
     -tone=BLACKS{,SHADOWS{,HIGHLIGHTS{,WHITES{,BLACK,PIVOT,WHITE}}}}
-    \t\t\tCamera Raw-style tone controls; 1.0 matches Camera Raw's 100.
-    \t\t\tBLACK,PIVOT,WHITE fix the tone points (default: from the image).
+    \t\t\tCamera Raw-style tone controls for linear-light input; 1.0
+    \t\t\tmatches Camera Raw's 100. BLACK,PIVOT,WHITE fix the tone points
+    \t\t\t(default: from the image).
     -tone-global=BLACKS{,SHADOWS{,HIGHLIGHTS{,WHITES{,BLACK,PIVOT,WHITE}}}}
     \t\t\tAs -tone, with shadows/highlights as a global curve (faster)
+    -tone-srgb=BLACKS{,SHADOWS{,HIGHLIGHTS{,WHITES{,BLACK,PIVOT,WHITE}}}}
+    \t\t\tAs -tone, for sRGB-encoded input
     -stretch=MIN,MAX
     \t\t\tLinear contrast stretch to absolute values
     -pstretch=MIN,MAX
@@ -174,6 +178,7 @@ class Parsers:
         return defaults | parsed
 
     tone_global = tone
+    tone_srgb = tone
 
     @staticmethod
     def stretch(sep, val):

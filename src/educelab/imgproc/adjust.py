@@ -555,6 +555,43 @@ def _points_from(work):
     return black, pivot, white
 
 
+def _srgb_encode(lin):
+    """sRGB transfer function, extended linearly below 0 and by the power law
+    above 1."""
+    power = 1.055 * np.maximum(lin, 0.0031308) ** (1 / 2.4) - 0.055
+    return np.where(lin <= 0.0031308, 12.92 * lin, power).astype(lin.dtype, copy=False)
+
+
+def _srgb_decode(enc):
+    power = ((np.maximum(enc, 0.04045) + 0.055) / 1.055) ** 2.4
+    return np.where(enc <= 0.04045, enc / 12.92, power).astype(enc.dtype, copy=False)
+
+
+def _fit_gamut(rgb, luminance):
+    """Pull channels toward gray, keeping luminance, until none exceeds 1.
+    Pixels whose luminance is itself above 1 (float headroom) are left alone."""
+    # Elementwise maximum is much faster than reducing a length-3 axis
+    peak = np.maximum(np.maximum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
+    over = (peak > 1.0) & (luminance <= 1.0)
+    if not over.any():
+        return rgb
+    sub, y = rgb[over], luminance[over][:, None]
+    s = np.clip((1.0 - y) / np.maximum(peak[over][:, None] - y, 1e-6), 0.0, 1.0)
+    rgb[over] = y + s * (sub - y)
+    return rgb
+
+
+def _crush_blacks(lin, blacks, points):
+    """Move the black point on each linear channel independently. The curve
+    is defined on encoded values, so it's composed into one linear-domain
+    table."""
+    x = np.linspace(0.0, 1.0, _LEVELS)
+    enc = _blacks_whites_curve(_srgb_encode(x), blacks, 0.0, points)
+    lut = _srgb_decode(enc).astype(lin.dtype)
+    inside = np.clip(lin, 0.0, 1.0)
+    return _lookup(inside, lut) + (lin - inside)
+
+
 def _tone_plane(plane, settings, points, local):
     """Apply the controls to one [0, 1]-referred channel. Values outside
     [0, 1] keep their excess, so float headroom survives."""
@@ -590,6 +627,7 @@ def tone(
     channels="luma",
     local=True,
     tone_points="auto",
+    encoding="linear",
 ):
     """Blacks/shadows/highlights/whites tone adjustment, calibrated to match
     the Photoshop Camera Raw basic panel.
@@ -614,12 +652,14 @@ def tone(
     result depend on the image: to treat a set of images alike, compute the
     points once and pass them explicitly.
 
-    Color input is adjusted through Rec. 709 luma, scaling each pixel's triplet
-    by the luma ratio so hue and saturation are preserved. No color space
-    conversion is performed and no transfer function is assumed. The
-    calibration was measured on gamma-encoded values, so linear-light data
-    responds differently. Grayscale input is adjusted directly. An alpha
-    channel is passed through untouched.
+    The curves act on sRGB-encoded values, where they were measured, so linear
+    input is encoded first and decoded afterward. Color input is adjusted
+    through its Rec. 709 luminance, and each pixel is scaled by the luminance
+    ratio in linear light, which preserves hue and saturation. As in Camera
+    Raw, a color pushed past full scale is desaturated toward white rather
+    than clipped, and crushing blacks acts on each channel. No other color
+    space conversion is performed. An alpha channel is passed through
+    untouched.
 
     :param image: Input image. uint8, uint16, float32, or float64, with 1, 2, 3,
            or 4 channels. Float values outside [0, 1] keep their excess.
@@ -633,6 +673,10 @@ def tone(
            grayscale input.
     :param local: Apply shadows and highlights through a base layer (default)
            rather than a global curve. Blacks and whites are always global.
+    :param encoding: :code:`'linear'` (default) for linear-light input such as
+           flatfielded captures, or :code:`'srgb'` for gamma-encoded images.
+           Other gamma-encoded spaces (Adobe RGB, gamma 2.2) are close enough
+           to treat as :code:`'srgb'`.
     :param tone_points: :code:`'auto'` (default) uses
            :py:func:`auto_tone_points`; :code:`'full'` uses (0, 0.5, 1); or pass
            :code:`(black, pivot, white)` in [0, 1].
@@ -642,6 +686,8 @@ def tone(
         raise ValueError(f"unsupported channels mode: {channels}")
     if isinstance(tone_points, str) and tone_points not in ("auto", "full"):
         raise ValueError(f"unsupported tone_points: {tone_points}")
+    if encoding not in ("linear", "srgb"):
+        raise ValueError(f"unsupported encoding: {encoding}")
     settings = (blacks, shadows, highlights, whites)
     if not any(settings):
         return image
@@ -653,32 +699,49 @@ def tone(
     img_in, alpha = _split_alpha(image)
 
     work = _to_unit(img_in)
+    linear = encoding == "linear"
     use_luma = channels == "luma" and work.ndim == 3 and work.shape[-1] == 3
-    luma = work @ _LUMA_REC709.astype(work.dtype) if use_luma else None
+    if use_luma:
+        lin = work if linear else _srgb_decode(work)
+        luminance = lin @ _LUMA_REC709.astype(work.dtype)
+        values = _srgb_encode(luminance)
+    else:
+        values = _srgb_encode(work) if linear else work
+
     if tone_points == "auto":
-        points = _points_from(luma if use_luma else work)
+        points = _points_from(values)
     elif tone_points == "full":
         points = (0.0, 0.5, 1.0)
     else:
         points = _check_points(tone_points)
 
-    if work.ndim == 2:
-        out = _tone_plane(work, settings, points, local)
-    elif use_luma:
-        mapped = _tone_plane(luma, settings, points, local)
-        # Where luma is ~0 the pixel has no hue to keep; offset it instead
-        scalable = np.abs(luma) > _LUMA_EPS
-        scale = np.where(scalable, mapped / np.where(scalable, luma, 1.0), 1.0)
-        offset = np.where(scalable, 0.0, mapped)
-        out = work * scale[..., None] + offset[..., None]
+    if use_luma:
+        # Camera Raw crushes blacks per channel; everything else follows
+        # luminance, with out-of-range colors desaturated rather than clipped.
+        luma_settings = (max(blacks, 0.0), shadows, highlights, whites)
+        mapped = _tone_plane(values, luma_settings, points, local)
+        target = _srgb_decode(mapped)
+        out = lin * (target / np.maximum(luminance, _LUMA_EPS))[..., None]
+        # Where luminance is ~0 the pixel has no hue to keep; set it to gray
+        dark = np.abs(luminance) <= _LUMA_EPS
+        if dark.any():
+            out[dark] = target[dark][:, None]
+        out = _fit_gamut(out, target)
+        if blacks < 0:
+            out = _crush_blacks(out, blacks, points)
+        out = out if linear else _srgb_encode(out)
     else:
-        out = np.stack(
-            [
-                _tone_plane(work[..., c], settings, points, local)
-                for c in range(work.shape[-1])
-            ],
-            axis=-1,
-        )
+        if values.ndim == 2:
+            mapped = _tone_plane(values, settings, points, local)
+        else:
+            mapped = np.stack(
+                [
+                    _tone_plane(values[..., c], settings, points, local)
+                    for c in range(values.shape[-1])
+                ],
+                axis=-1,
+            )
+        out = _srgb_decode(mapped) if linear else mapped
     out = _from_unit(out.astype(work.dtype, copy=False), dtype)
 
     if alpha is not None:
