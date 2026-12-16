@@ -33,8 +33,10 @@ def ndarray_to_qimage(image: np.ndarray) -> QImage:
         # image = np.concatenate((image, a), axis=-1)
         pix_fmt = QImage.Format.Format_RGB888
     elif cns == 4:
-        image[:3] /= image[..., 3:4]
-        pix_fmt = QImage.Format.Format_ARGB32
+        # Straight (non-premultiplied) alpha, as PIL produces. RGBA8888 is in
+        # R, G, B, A byte order on every host; ARGB32 would swap red and blue
+        # on little-endian machines.
+        pix_fmt = QImage.Format.Format_RGBA8888
     else:
         raise ValueError(f"unsupported number of channels: {cns}")
 
