@@ -5,7 +5,8 @@ from educelab.imgproc.properties import dynamic_range
 
 def as_dtype(image, dtype) -> np.ndarray:
     """Convert an image to a specific fundamental dtype. Automatically performs
-    dynamic range adjustment.
+    dynamic range adjustment. NaN pixels become zero for integer outputs
+    and remain NaN for floating-point outputs.
 
     :param image: Input image.
     :type image: ArrayLike
@@ -22,6 +23,8 @@ def as_dtype(image, dtype) -> np.ndarray:
 
     if image.dtype in (np.float32, np.float64):
         image = np.clip(image, a_min=0.0, a_max=1.0)
+        if np.issubdtype(dtype, np.integer):
+            image = np.nan_to_num(image, copy=False)
 
     image = out_min + (image - in_min) * (out_max - out_min) / (in_max - in_min)
     # A bare astype truncates toward zero, biasing narrowed values low

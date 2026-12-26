@@ -34,6 +34,19 @@ def test_float_to_uint16_rounds():
     assert as_dtype(image, np.uint16)[0] == 32768  # 32767.5
 
 
+@pytest.mark.parametrize("source", [np.float32, np.float64])
+@pytest.mark.parametrize("target", [np.uint8, np.uint16])
+def test_nan_becomes_zero_only_for_integer_output(source, target):
+    image = np.array([np.nan, -np.inf, 0.5, np.inf], dtype=source)
+    maximum = np.iinfo(target).max
+    with np.errstate(invalid="raise"):
+        converted = as_dtype(image, target)
+    np.testing.assert_array_equal(converted, [0, 0, (maximum + 1) // 2, maximum])
+    assert np.isnan(image[0])
+    other_float = np.float32 if source == np.float64 else np.float64
+    assert np.isnan(as_dtype(image, other_float)[0])
+
+
 def test_float_out_of_range_is_clipped():
     image = np.array([-0.5, 1.5], dtype=np.float32)
     np.testing.assert_array_equal(as_dtype(image, np.uint8), [0, 255])
