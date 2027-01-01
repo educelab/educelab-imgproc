@@ -25,7 +25,11 @@ def ndarray_to_qimage(image: np.ndarray) -> QImage:
         pix_fmt = QImage.Format.Format_RGB888
     elif cns == 2:
         a = image[..., 1:2]
-        y = (image[..., 0] * (a / max_x)).astype(image.dtype)
+        # Keep the channel axis so each pixel uses its own alpha.
+        y = image[..., 0:1] * (a / max_x)
+        if np.issubdtype(image.dtype, np.integer):
+            y = np.rint(y)
+        y = y.astype(image.dtype)
         image = np.concatenate((y, y, y, a), axis=-1)
         pix_fmt = QImage.Format.Format_ARGB32
     elif cns == 3:
